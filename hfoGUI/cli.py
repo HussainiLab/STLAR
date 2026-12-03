@@ -1823,6 +1823,15 @@ def run_metrics_batch(args: argparse.Namespace):
             starts = np.asarray(starts, dtype=float)
             stops = np.asarray(stops, dtype=float)
 
+            # Resolve the region preset BEFORE its first use. This assignment used to
+            # live ~20 lines further down, so the behavior_flag line below raised
+            # UnboundLocalError on every invocation that did not pass
+            # --behavior-gating (a truthy value short-circuits the `or` and hides it).
+            # Do not move it back down.
+            preset = presets.get(args.preset) if args.preset else None
+            if args.preset and not preset:
+                print(f"  Warning: preset '{args.preset}' not found; available: {list(presets.keys())}")
+
             # Compute speed if behavior gating is enabled and we have position data
             behavior_flag = args.behavior_gating or (preset.get('behavior_gating', False) if preset else False)
             if behavior_flag and hasattr(args, 'ppm') and args.ppm and hasattr(args, 'pos_file') and args.pos_file:
@@ -1842,11 +1851,8 @@ def run_metrics_batch(args: argparse.Namespace):
                     else:
                         print(f"  Warning: Could not compute speed from {pos_file.name}")
 
-            # Apply preset/gating mask if requested
-            preset = presets.get(args.preset) if args.preset else None
-            if args.preset and not preset:
-                print(f"  Warning: preset '{args.preset}' not found; available: {list(presets.keys())}")
-            behavior_flag = args.behavior_gating or (preset.get('behavior_gating', False) if preset else False)
+            # Apply preset/gating mask if requested.
+            # (preset and behavior_flag are resolved above, before first use.)
             mask = None
             if preset or args.band or behavior_flag:
                 mask = _apply_preset_and_gating(
