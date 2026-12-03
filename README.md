@@ -45,6 +45,7 @@ pip install -r requirements.txt
 ### Getting Started
 - [Quickstart](#quickstart)
 - [Installation](#installation)
+- [Running the Tests](#running-the-tests)
 - [Features](#features)
 - [Choose Your Workflow](#choose-your-workflow)
 
@@ -66,6 +67,7 @@ pip install -r requirements.txt
 ### Support
 - [Troubleshooting Installation](#troubleshooting-installation)
 - [Getting Help](#getting-help)
+- [Citation](#citation)
 - [Recent Changes](#recent-changes)
 
 ---
@@ -89,7 +91,7 @@ pip install -r requirements.txt
 
 ### Deep Learning
 - Prepare training segments from EOIs
-- Train and export custom models (5 architectures: Simple1DCNN, ResNet1D, InceptionTime, HFOTransformer, Spectrogram2DCNN)
+- Train and export custom models (6 architectures: Simple1DCNN, ResNet1D, InceptionTime, HFOTransformer, Spectrogram2DCNN, HFO_2D_CNN)
 - Use trained models in `dl-batch`
 - **Export to TorchScript and ONNX** for deployment outside Python
 
@@ -105,7 +107,7 @@ pip install -r requirements.txt
 ## Installation
 
 ### Requirements
-- Python 3.10–3.13 supported (3.12 preferred)
+- **Python 3.11–3.13** (3.12 preferred). `requirements.txt` pins scipy 1.16.3, which itself requires Python ≥ 3.11.
 - `pip`
 - ~2-3 GB free disk
 
@@ -125,6 +127,16 @@ Optional editable install:
 ```bash
 pip install -e .
 ```
+
+> **If a machine has more than one STLAR checkout**, remember that an editable
+> install binds to one specific folder — so `git pull` in the folder you edit may
+> not change the code Python actually runs. Confirm which copy is live before
+> debugging unexpected behaviour:
+>
+> ```bash
+> cd ~   # anywhere outside the repo
+> python -c "import hfoGUI.dl_training.cwt_utils as m; print(m.__file__)"
+> ```
 
 #### Deep Learning optional dependencies
 
@@ -147,6 +159,32 @@ pip install onnxruntime-gpu
 - `python` not found: try `python3`
 - Conda not activating: run `conda init`, restart terminal
 - Import errors: verify env active, rerun `pip install -r requirements.txt --upgrade`
+
+---
+
+<a id="running-the-tests"></a>
+## Running the Tests
+
+```bash
+pip install pytest
+python -m pytest tests/ -q
+```
+
+All tests are self-contained: they generate synthetic signals and manifests in a
+temporary directory, so they need no recordings, no external drives and no GPU.
+A clean checkout should report every test passing.
+
+Tests that depend on optional packages (e.g. `torch` for the model architectures)
+skip automatically when those packages are absent, so the suite stays green on a
+minimal install.
+
+| Area | What is checked |
+|---|---|
+| Wavelet transform | vendored Morlet CWT against its closed form; correct peak-frequency recovery for 120 / 200 / 350 Hz tones |
+| Model architectures | all 6 model types build and complete a forward pass |
+| Manifest splitting | subject-wise train/val split never leaks a subject into both halves |
+| CLI | module imports and command dispatch |
+| Consensus detection | multi-detector voting |
 
 ---
 
@@ -360,6 +398,21 @@ For developer-oriented APIs and internals:
 - Use [Advanced CLI Guide](docs/CLI_ADVANCED.md) for command options
 - Use [Advanced DL Training Guide](docs/DL_TRAINING_ADVANCED.md) for model pipeline issues
 
+<a id="citation"></a>
+## Citation
+
+If you use STLAR in published work, please cite the accompanying manuscript and
+this repository:
+
+```
+Barrett G.M., Vajram S., Hussaini S.A., et al.
+STLAR: a unified toolkit for spatio-temporal analysis of local field potentials.
+https://github.com/HussainiLab/STLAR
+```
+
+A preprint describing the underlying detection and spatial-mapping methods is
+available at [bioRxiv 2024.03.14.584529](https://www.biorxiv.org/content/10.1101/2024.03.14.584529v1).
+
 <a id="recent-changes"></a>
 ## Recent Changes
 
@@ -374,9 +427,12 @@ For developer-oriented APIs and internals:
 - **Intan RHD2000 support** — `.rhd` files are converted automatically to Axona EGF/EEG format
 - **ONNX and TorchScript export** — `export-dl` produces portable models for use outside Python
 - **Polar spatial mapping** — circular arenas now use 2-ring × 8-sector equal-area polar binning; chunk-size of 30 s recommended for open-field
-- **Model type 6 guard** — requesting `--model-type 6` on scipy ≥ 1.12 now raises a clear error with advice to use `--model-type 5` instead
+- **Test suite** — `python -m pytest tests/` runs a self-contained suite covering the wavelet transform, all model architectures, manifest splitting, the CLI, and consensus detection
 
 **Bug fixes**
+- **CWT restored under modern SciPy** — SciPy 1.15 removed `signal.cwt` and `signal.morlet2`, which broke scalogram generation on the pinned scipy 1.16.3. Both are now reimplemented in `hfoGUI/dl_training/cwt_utils.py` and produce numerically identical output to the originals.
+- **Model type 6 (HFO_2D_CNN) is usable again** — a guard previously rejected `--model-type 6` on scipy ≥ 1.12 and advised using type 5 instead. That was incorrect: `signal.cwt` was *deprecated* in 1.12 but not *removed* until 1.15, so the guard also blocked versions where it still worked. With the CWT now vendored, type 6 has no SciPy dependency and the guard has been removed.
+- **`requires-python` corrected to `>=3.11`** — it previously declared `>=3.8`, which permitted installs that could not satisfy the pinned scipy and numpy versions.
 - `stlar` console script entry point now works after `pip install` (was broken by a missing alias)
 - `dl-batch` supports CWT mode via `--use-cwt --fs <Hz>` flags (matches training pipeline)
 

@@ -7,7 +7,7 @@ name = "stlar"
 version = "1.0.8"
 description = "STLAR - unified spatio-temporal LFP analysis GUI."
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.11"
 authors = [
     {name = "Geoffrey Barrett"},
     {name = "Srujan Vajram"},

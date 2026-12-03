@@ -283,18 +283,15 @@ def build_model(model_type=2, num_classes=1):
     elif model_type == 5:
         return Spectrogram2DCNN(n_channels=1, num_classes=num_classes)
     elif model_type == 6:
-        # HFO_2D_CNN requires pre-computed CWT scalograms via scipy.signal.cwt,
-        # which was removed in scipy 1.12. Check before instantiating.
-        import importlib, scipy
-        from packaging.version import Version
-        if Version(scipy.__version__) >= Version('1.12'):
-            raise RuntimeError(
-                f"Model type 6 (HFO_2D_CNN) requires scipy.signal.cwt, which was removed "
-                f"in scipy 1.12 (you have scipy {scipy.__version__}). "
-                f"Use model type 5 (Spectrogram2DCNN) instead — it computes an STFT "
-                f"internally and does not require pre-computed scalograms. "
-                f"Re-run with --model-type 5."
-            )
+        # HFO_2D_CNN consumes pre-computed CWT scalograms, which come from
+        # cwt_utils.compute_cwt_scalogram. That module vendors the Morlet CWT
+        # SciPy removed in 1.15, so model type 6 no longer depends on
+        # scipy.signal.cwt and works on any supported SciPy.
+        #
+        # The guard previously here rejected scipy >= 1.12 and was wrong twice
+        # over: signal.cwt was DEPRECATED in 1.12 but not REMOVED until 1.15
+        # (so it blocked 1.12-1.14, where cwt still worked), and the dependency
+        # is now vendored regardless. Do not reinstate it.
         return HFO_2D_CNN(n_channels=1, num_classes=num_classes)
     else:
         raise ValueError(
