@@ -291,6 +291,16 @@ python -m stlar dl-batch -f data/ --model-path models/hfo_detector.pt
 - **Consensus:** combines Hilbert + STE + MNI voting
 - **DL:** model-based detection from exported `.pt` / `.onnx` (supports both 1D and CWT 2D models)
 
+> **Check the gain copy before trusting a detector's output.** Axona writes the same
+> signal at several gains (`.egf`, `.egf2`, `.egf3`, `.egf4`); the highest-gain file
+> often clips. STE and MNI are amplitude-based and degrade sharply when it does — on a
+> test session with only **2.29 %** of samples railed, both returned **zero** events at
+> every threshold tried, while Hilbert returned 65. On the unclipped `.egf4` copy of the
+> same recording the detectors returned 71 (Hilbert), 3 (STE) and 2 (MNI). A detector
+> reporting nothing is therefore a reason to check clipping first, not to lower the
+> threshold. Note also that STE and MNI are far more conservative than Hilbert at default
+> settings — they are not drop-in substitutes for one another.
+
 For full parameter tables and advanced recipes, see [Advanced CLI Guide](docs/CLI_ADVANCED.md).
 
 ---
