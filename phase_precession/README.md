@@ -1,10 +1,15 @@
 # Theta phase precession (experimental)
 
-> **Status: EXPERIMENTAL — not validated on real recordings.**
-> This lives on the `feature/theta-phase-precession` branch and is deliberately
+> **Status: EXPERIMENTAL.** The plumbing and statistics are cross-validated
+> against a reference implementation on real recordings (slopes reproduce to
+> ~0.001 on two CCR2 linear-track units), but **sensitivity to genuine
+> precession is unproven** — neither validation unit precesses, so a true
+> positive has never been observed end to end.
+> This lives on the `feature/spike-lfp-coupling` branch and is deliberately
 > kept off `main` while the STLAR manuscript is under submission. Nothing here
 > is imported by the STLAR CLI, GUI, or spatial_mapper, so `main` behaviour is
-> unaffected.
+> unaffected. The branch is named for its eventual scope (phase precession,
+> phase locking/PPC, replay) but currently contains phase precession only.
 
 Theta phase precession for linear-track data. Pure `numpy`/`scipy` — no new
 dependencies beyond what STLAR already pins.
