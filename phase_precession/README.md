@@ -78,7 +78,7 @@ this failure mode directly.
 
 ## Validation so far
 
-`tests/test_phase_precession_linear.py` — synthetic data only:
+### Synthetic (`tests/test_phase_precession_linear.py`)
 
 | Planted slope | Recovered (dir +1 / −1) | shuffle p |
 |---|---|---|
@@ -89,11 +89,48 @@ this failure mode directly.
 python -m pytest tests/test_phase_precession_linear.py -v
 ```
 
+### Real data — cross-validated against an independent implementation
+
+Run on two CCR2 linear-track units (Axona; `.pos` + `.egf` + tetrode/`.cut`),
+chosen as the best available: interior place fields (**not** touching the track
+ends) with the highest spike counts, one WT and one KO. Compared against the
+established `lt_speed_precession.py` Kempter implementation on **identical**
+spike selections:
+
+| Unit | n | established slope | this module | established ρ | this module ρ* |
+|---|---|---|---|---|---|
+| L242 M37 WT T4U4 B3 out | 271 | −0.4800 | **−0.4810** | −0.0873 | 0.0886 |
+| L272 M43 KO T1U1 W2 in | 138 | −0.5825 | **−0.5829** | −0.0983 | 0.1043 |
+
+Slopes agree to within the slope-grid resolution (~0.0025 cyc/field), i.e. the
+regression here reproduces the reference implementation.
+
+\* **ρ is not the same quantity in the two implementations** — the reference
+reports Kempter's *signed* circular-linear correlation, while
+`circ_lin_regression` returns the *mean resultant length of the residuals*
+(always ≥ 0). Both are near zero here; the numerical closeness is coincidence.
+Use `mardia_circ_lin_corr` for a signed correlation.
+
+Swapping the phase-extraction method (FFT band-pass → Butterworth + Hilbert,
+both 6–10 Hz) gives per-sample phase agreement R = 0.90 / 0.99 and shifts the
+slopes only slightly (−0.481 → −0.423, −0.583 → −0.502), with the same sign and
+the same (null) significance.
+
+**Neither unit shows precession** (shuffle p 0.35–0.63), which *matches the
+prior independent analysis of this dataset* — so this confirms the plumbing and
+the statistics, **not** the module's sensitivity to genuine precession. That
+still requires a dataset known to contain it.
+
+Script: `Downloads/Hande/linear_track/scripts/stlar_precession_validation.py`
+(lives with that project, not in STLAR).
+
 ## Caveats — read before using on real data
 
-- **Never run on a real recording yet.** Everything below is unverified.
-- **Clock alignment** between `getspikes` timestamps, `.pos` times and the LFP
-  start time is unverified — confirm all are in seconds on a common clock.
+- **Sensitivity to real precession is still unproven** — see above: the only
+  real units tested are from a dataset with no precession.
+- **Clock alignment verified for the Axona/CCR2 layout**: spike times and
+  position times share a clock in seconds from session start, and the LFP
+  sample index is `round(spike_t * fs)`. Re-verify for any other rig.
 - **`.eeg` is 250 Hz, `.egf` is ~4.8 kHz.** Pass the correct `lfp_fs`, and set
   `lfp_t0` if the LFP does not start at t=0.
 - `ReadEEG` uses the deprecated `np.fromstring`.
@@ -101,6 +138,10 @@ python -m pytest tests/test_phase_precession_linear.py -v
   camera height and arena size and must be recalibrated when the setup changes.
 - **Defaults are guesses** to tune per track: `speed_min=5.0` cm/s,
   `min_run_cm=50.0`, `field_frac=0.2`, `min_peak_hz=1.0`, `theta_band=(6, 12)`.
+  The CCR2 pipeline uses 6–10 Hz and a 10–60 cm field-length cap instead.
+- **Exclude fields touching the track ends.** On an ~85 cm track, 202/238 fitted
+  fields abutted an end; `find_field` does not filter these, so screen them out
+  downstream or the slope is dominated by edge effects.
 - The shuffle permutes phases across spikes: it breaks the phase–position link
   while preserving overall phase locking.
 - **Open-field precession is not implemented** (needs 2D field and run extraction).
