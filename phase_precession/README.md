@@ -118,11 +118,24 @@ the same (null) significance.
 
 **Neither unit shows precession** (shuffle p 0.35–0.63), which *matches the
 prior independent analysis of this dataset* — so this confirms the plumbing and
-the statistics, **not** the module's sensitivity to genuine precession. That
-still requires a dataset known to contain it.
+the statistics, **not** the module's sensitivity to genuine precession.
 
-Script: `Downloads/Hande/linear_track/scripts/stlar_precession_validation.py`
-(lives with that project, not in STLAR).
+That dataset could not have demonstrated sensitivity either way. Across all 238
+fitted fields the significant-hit rate is 17/238 = 7.1% against 5% expected
+(binomial p = 0.090, i.e. **at chance**), because: median field length is 40 cm
+on an 87 cm track (46% of the environment, vs 10–25% in classic precession
+work); 202/238 fields abut a track end, clipping the in-field position axis; and
+theta phase locking is far too weak to carry a phase shift (MRL median 0.037).
+WT animals show no precession either, which is the tell — WT place cells on a
+linear track reliably precess.
+
+**Proving sensitivity needs a dataset known to contain precession**: CA1
+pyramidal place cells with genuine complex-spike bursting, a ≥1 m track or
+arena, and strong theta locking.
+
+Scripts (both live with that project, not in STLAR):
+`scripts/stlar_precession_validation.py` (the cross-check above) and
+`scripts/lt_precession_viability.py` (the chance-rate / locking analysis).
 
 ## Caveats — read before using on real data
 
