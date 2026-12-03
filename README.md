@@ -46,6 +46,7 @@ pip install -r requirements.txt
 - [Quickstart](#quickstart)
 - [Installation](#installation)
 - [Running the Tests](#running-the-tests)
+- [Performance](#performance)
 - [Features](#features)
 - [Choose Your Workflow](#choose-your-workflow)
 
@@ -186,6 +187,34 @@ minimal install.
 | Spatial mapper | pixel→cm conversion at load, speed in cm/s, distance export in true cm and independent of PPM, arena-shape detection |
 | CLI | module imports and command dispatch |
 | Consensus detection | multi-detector voting |
+| Detectors | Hilbert / STE / MNI recover a planted ripple, reject pure noise, and respect the frequency band |
+
+---
+
+<a id="performance"></a>
+## Performance
+
+Measured on a **10.02 min single-channel Axona `.egf`** (2,884,800 samples @ 4800 Hz),
+Windows 11, Intel 16-logical-core laptop CPU, Python 3.12. Detection and spatial
+mapping are CPU-bound and single-threaded; no GPU is used unless you run `dl-batch`.
+
+| Step | Time | Per minute of recording |
+|---|---|---|
+| Load `.egf` (`ReadEEG`) | 0.01 s | <0.01 s |
+| Hilbert detection, 100–160 Hz | 1.35 s | 0.13 s |
+| Hilbert detection, 250–500 Hz | 1.53 s | 0.15 s |
+| STE detection, 100–160 Hz | 0.86 s | 0.09 s |
+| MNI detection, 100–160 Hz | 0.46 s | 0.05 s |
+| `hilbert-batch` (CLI, end to end) | 6.68 s | 0.67 s |
+| `consensus-batch` (CLI, end to end) | 8.06 s | 0.80 s |
+| `batch-ssm --chunk-size 30` (CLI) | 11.84 s | 1.18 s |
+| `batch-ssm --chunk-size 10` (CLI) | 11.81 s | 1.18 s |
+
+CLI figures include interpreter startup, file I/O and writing outputs, which is why
+they exceed the in-process detection times. Chunk size has no meaningful effect on
+`batch-ssm` runtime. As a planning figure, a single worker processes roughly **one
+hour of recording per minute** for detection, or about **20 minutes of recording per
+minute** for spatial mapping.
 
 ---
 
