@@ -150,8 +150,8 @@ python -m stlar batch-ssm <input_path> --ppm <pixels_per_meter> [options]
 Examples:
 
 ```bash
-python -m stlar batch-ssm recordings/rat01_day1.egf --ppm 595
-python -m stlar batch-ssm recordings/ --ppm 595 --chunk-size 60 --export-binned-csvs --plot-trajectory
+python -m stlar batch-ssm recordings/rat01_day1.egf --ppm 485
+python -m stlar batch-ssm recordings/ --ppm 485 --chunk-size 60 --export-binned-csvs --plot-trajectory
 ```
 
 Useful options:

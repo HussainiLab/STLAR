@@ -21,7 +21,7 @@ Examples:
   python -m stlar dl-batch -f data/recording.egf --model-path models/model.pt
   
   # Spatial Mapping
-  python -m stlar batch-ssm data/recording.eeg --ppm 595 --chunk-size 180
+  python -m stlar batch-ssm data/recording.eeg --ppm 485 --chunk-size 180
   python -m stlar batch-ssm data/recordings/ --export-binned-jpgs --export-binned-csvs
   
   # GUI

@@ -27,7 +27,7 @@ OUT_DIR.mkdir(exist_ok=True)
 cache_dir = SPATIAL / 'phase3_1s'
 cache_dir.mkdir(exist_ok=True)
 
-PPM        = 595
+PPM        = 485   # AD-LFP 2016-2018 rig; the .pos header's 300 is wrong. Do not use 595.
 CHUNK_SIZE = 1
 EQUAL_AREA_R = 1.0/np.sqrt(2)
 N_SECTORS    = 8

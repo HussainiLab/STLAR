@@ -346,7 +346,7 @@ docker run -v /data:/data stlar:latest \
 
 # Batch spatial mapping
 docker run -v /data:/data stlar:latest \
-  batch-ssm /data/recording.eeg --ppm 595 --export-binned-csvs
+  batch-ssm /data/recording.eeg --ppm 485 --export-binned-csvs
 
 # Deep learning training (CPU)
 docker run -v /training:/training stlar:latest \
@@ -425,7 +425,7 @@ services:
     build: .
     volumes:
       - /data:/data
-    command: batch-ssm /data/recording.eeg --ppm 595
+    command: batch-ssm /data/recording.eeg --ppm 485
 
   # DL training (GPU)
   dl-training:

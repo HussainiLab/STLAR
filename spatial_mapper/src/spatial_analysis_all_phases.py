@@ -157,7 +157,7 @@ for d in ['phase1','phase2','phase3','figures']: (OUT_DIR/d).mkdir(exist_ok=True
 INF_CSV  = DATA / 'full_batch_inference_stlar_speed.csv'
 BATCH_DIR = DATA / '_stlar_full_batch'
 
-PPM        = 595
+PPM        = 485   # AD-LFP 2016-2018 rig; the .pos header's 300 is wrong. Do not use 595.
 SPEED_REST = 5.0
 CHUNK_SIZE = 60   # seconds
 
@@ -679,7 +679,7 @@ h1{{color:#1a237e}}h2{{color:#283593;border-bottom:2px solid #3949ab;padding-bot
 </style></head><body>
 <h1>🗺️ Spatial HFO Analysis — All 3 Phases</h1>
 <p><b>Status:</b> <span class="badge">BLINDED within experiment</span></p>
-<p><b>Binning:</b> Polar 2 rings × 8 sectors = 16 bins | <b>Arena:</b> Circular, PPM=595</p>
+<p><b>Binning:</b> Polar 2 rings × 8 sectors = 16 bins | <b>Arena:</b> Circular, PPM={PPM}</p>
 <p><b>Speed:</b> STLAR (central diff + 12pt smooth + bad-track removal)</p>
 <p><b>Events:</b> 50,730 DL-TRUE from 432 sessions, 18 animals</p>
 
@@ -702,7 +702,7 @@ h1{{color:#1a237e}}h2{{color:#283593;border-bottom:2px solid #3949ab;padding-bot
 {fig_html(OUT_DIR/'phase3'/'p3_theta_ripple_ratio.png','P3-2 — Theta/Ripple power ratio')}
 {fig_html(OUT_DIR/'phase3'/'p3_fr_ripple_ratio.png','P3-3 — Fast Ripple/Ripple power ratio')}
 
-<hr><p style="color:#888;font-size:11px">STLAR spatial pipeline · Circular arena · PPM=595</p>
+<hr><p style="color:#888;font-size:11px">STLAR spatial pipeline · Circular arena · PPM={PPM}</p>
 </body></html>"""
 
 rp=OUT_DIR/'spatial_analysis_report.html'

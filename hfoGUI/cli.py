@@ -566,7 +566,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_dl.add_argument('--region', choices=['None', 'LEC', 'Hippocampus', 'MEC'], default='None',
                            help='Brain region preset (None, LEC, Hippocampus, MEC; default: None)')
     prepare_dl.add_argument('--pos-file', help='Optional .pos file for behavior gating with speed data')
-    prepare_dl.add_argument('--ppm', type=int, help='Pixels-per-millimeter for .pos file (e.g., 595)')
+    prepare_dl.add_argument('--ppm', type=int, help='Pixels per metre for .pos file (e.g., 485)')
     prepare_dl.add_argument('--prefix', default='seg', help='Prefix for segment filenames (default: seg)')
     prepare_dl.add_argument('--skip-bits2uv', action='store_true', help='Skip bits-to-uV conversion')
     prepare_dl.add_argument('--split-train-val', action='store_true', help='Split manifest into train/val sets')
