@@ -10,6 +10,34 @@ import scipy.signal as signal
 from pathlib import Path
 
 
+# ---------------------------------------------------------------------------
+# SciPy 1.15 removed signal.cwt and signal.morlet2. STLAR pins scipy>=1.16, so
+# both are reimplemented here EXACTLY as SciPy defined them, to keep previously
+# computed scalograms numerically identical.
+#
+# Fidelity note: SciPy passed N to the wavelet as a FLOAT (only the `ricker`
+# branch cast it to int). Since morlet2 uses (M - 1.0) / 2, casting N to int
+# shifts every wavelet by a fraction of a sample. Do not "tidy" that away.
+# ---------------------------------------------------------------------------
+def _morlet2(M, s, w=5.0):
+    """Exact reimplementation of the removed ``scipy.signal.morlet2``."""
+    x = np.arange(0, M) - (M - 1.0) / 2
+    x = x / s
+    wavelet = np.exp(1j * w * x) * np.exp(-0.5 * x ** 2) * np.pi ** (-0.25)
+    return np.sqrt(1.0 / s) * wavelet
+
+
+def _cwt_morlet2(data, widths, w=5.0):
+    """Exact reimplementation of the removed ``scipy.signal.cwt`` for morlet2."""
+    data = np.asarray(data)
+    output = np.empty((len(widths), len(data)), dtype=np.complex128)
+    for ind, width in enumerate(widths):
+        N = np.min([10 * width, len(data)])        # kept float, as SciPy did
+        wavelet_data = np.conj(_morlet2(N, width, w=w)[::-1])
+        output[ind] = signal.convolve(data, wavelet_data, mode="same")
+    return output
+
+
 def compute_cwt_scalogram(signal_data, fs=4800, freq_min=80, freq_max=500, num_freqs=64):
     """
     Compute CWT scalogram from a normalized 1D signal.
@@ -43,8 +71,8 @@ def compute_cwt_scalogram(signal_data, fs=4800, freq_min=80, freq_max=500, num_f
     widths = w * fs / (2 * freqs * np.pi)
     
     # Compute CWT: Returns complex matrix (num_freqs, time_steps)
-    cwtmatr = signal.cwt(signal_data, signal.morlet2, widths, w=w)
-    
+    cwtmatr = _cwt_morlet2(signal_data, widths, w=w)
+
     # Convert to power and apply log normalization
     cwt_power = np.abs(cwtmatr) ** 2
     cwt_log = np.log1p(cwt_power)  # Log scale is crucial for neural networks
