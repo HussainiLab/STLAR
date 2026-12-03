@@ -62,7 +62,7 @@ def create_sample_data(output_dir, num_samples=10):
     return manifest_path
 
 
-def test_cwt_debug():
+def _run_cwt_debug():
     """Test CWT debug mode."""
     
     # Create temporary directories
@@ -112,9 +112,18 @@ def test_cwt_debug():
         return len(saved_files) > 0
 
 
+def test_cwt_debug():
+    """pytest entry point.
+
+    The worker returns a bool so the ``__main__`` block below can use it as an
+    exit status; pytest requires a test to assert and return None instead.
+    """
+    assert _run_cwt_debug(), "no CWT scalogram images were generated"
+
+
 if __name__ == "__main__":
     try:
-        success = test_cwt_debug()
+        success = _run_cwt_debug()
         if success:
             print("\n✅ CWT Debug Test PASSED - Scalograms generated successfully")
             sys.exit(0)
