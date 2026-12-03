@@ -183,6 +183,7 @@ minimal install.
 | Wavelet transform | vendored Morlet CWT against its closed form; correct peak-frequency recovery for 120 / 200 / 350 Hz tones |
 | Model architectures | all 6 model types build and complete a forward pass |
 | Manifest splitting | subject-wise train/val split never leaks a subject into both halves |
+| Spatial mapper | pixel→cm conversion at load, speed in cm/s, distance export in true cm and independent of PPM, arena-shape detection |
 | CLI | module imports and command dispatch |
 | Consensus detection | multi-detector voting |
 

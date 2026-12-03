@@ -281,14 +281,11 @@ class BatchWorkerThread(QThread):
                 if len(x_bin) > 1:
                     dx = np.diff(np.array(x_bin))
                     dy = np.diff(np.array(y_bin))
-                    distances_in_bin_pixels = np.sqrt(dx**2 + dy**2)
-                    total_distance_pixels_in_bin = np.sum(distances_in_bin_pixels)
-                    
-                    if self.ppm is not None and self.ppm > 0:
-                        distance_cm_in_bin = (total_distance_pixels_in_bin / self.ppm) * 100
-                    else:
-                        distance_cm_in_bin = total_distance_pixels_in_bin
-                
+                    # UNITS: positions are already in CENTIMETRES (arena_config()
+                    # applies 100 * px / ppm at load time). Dividing by ppm again
+                    # under-reported distance by ppm/100. See batch_ssm.export_to_csv().
+                    distance_cm_in_bin = float(np.sum(np.sqrt(dx ** 2 + dy ** 2)))
+
                 distances_per_bin.append(distance_cm_in_bin)
                 cumulative_sum += distance_cm_in_bin
                 cumulative_distances.append(cumulative_sum)
@@ -1969,14 +1966,10 @@ class frequencyPlotWindow(QWidget):
                 if len(x_bin) > 1:
                     dx = np.diff(np.array(x_bin))
                     dy = np.diff(np.array(y_bin))
-                    distances_in_bin_pixels = np.sqrt(dx**2 + dy**2)
-                    total_distance_pixels_in_bin = np.sum(distances_in_bin_pixels)
-                    
-                    # Convert from pixels to centimeters using PPM
-                    if self.ppm is not None and self.ppm > 0:
-                        distance_cm_in_bin = (total_distance_pixels_in_bin / self.ppm) * 100
-                    else:
-                        distance_cm_in_bin = total_distance_pixels_in_bin
+                    # UNITS: positions are already in CENTIMETRES (arena_config()
+                    # applies 100 * px / ppm at load time). Dividing by ppm again
+                    # under-reported distance by ppm/100. See batch_ssm.export_to_csv().
+                    distance_cm_in_bin = float(np.sum(np.sqrt(dx ** 2 + dy ** 2)))
                 
                 # Store distance for this bin only (not cumulative)
                 distances_per_bin.append(distance_cm_in_bin)

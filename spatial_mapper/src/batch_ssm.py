@@ -295,8 +295,11 @@ def plot_trajectory_with_eois(output_path, pos_x_chunks, pos_y_chunks, eoi_segme
         return np.concatenate(arrays) if arrays else np.array([])
 
     def _to_cm(values):
-        if ppm is not None and ppm > 0:
-            return (values / ppm) * 100.0
+        # Positions are ALREADY in centimetres - Tint_Matlab.arena_config() applies
+        # 100 * px / ppm when the .pos file is loaded, and nothing downstream
+        # rescales. Converting again here shrank the plotted trajectory by a factor
+        # of ppm/100. See the note in export_to_csv(). Do NOT reintroduce a ppm
+        # conversion; `ppm` is retained in the signature for callers/compatibility.
         return values
 
     def _draw_bins(ax, min_x, max_x, min_y, max_y):
@@ -515,13 +518,17 @@ def export_to_csv(output_path, pos_t, chunk_powers_data, chunk_size, ppm,
             if len(x_bin) > 1:
                 dx = np.diff(np.array(x_bin))
                 dy = np.diff(np.array(y_bin))
-                distances_in_bin_pixels = np.sqrt(dx**2 + dy**2)
-                total_distance_pixels_in_bin = np.sum(distances_in_bin_pixels)
-                
-                if ppm is not None and ppm > 0:
-                    distance_cm_in_bin = (total_distance_pixels_in_bin / ppm) * 100
-                else:
-                    distance_cm_in_bin = total_distance_pixels_in_bin
+                # UNITS: positions arrive in CENTIMETRES, not pixels.
+                # Tint_Matlab.arena_config() already applies 100 * px / ppm when the
+                # .pos file is loaded; grab_position_data() only centres and cleans,
+                # and speed_bins() only filters - neither rescales. (Corroboration:
+                # speed2D() runs on these same arrays and --speed-min is in cm/s.)
+                #
+                # Dividing by ppm again here under-reported every distance by a
+                # factor of ppm/100 - about 4.85x at ppm=485, 7.44x at ppm=744 -
+                # while the column header still said "(cm)". Do NOT reintroduce a
+                # ppm conversion.
+                distance_cm_in_bin = float(np.sum(np.sqrt(dx ** 2 + dy ** 2)))
             
             distances_per_bin.append(distance_cm_in_bin)
             cumulative_sum += distance_cm_in_bin
