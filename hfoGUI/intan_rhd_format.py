@@ -7,7 +7,8 @@ from core.load_intan_rhd_format.load_intan_rhd_format import read_rhd_data
 from core.Intan_to_Tint import (
     intan_ephys_to_lfp_dict, intan_to_lfp_header_dict,
     write_faux_set_file, write_eeg_or_egf_file,
-    down_sample_timeseries, fir_hann
+    down_sample_timeseries, fir_hann,
+    write_tint_session,
 )
 from core.filtering import notch_filt, iirfilt
 
@@ -215,55 +216,16 @@ def main():
 
     print(f"Converting single channel: {target_channel_name} (index {target_idx})")
 
-    # Downsample time for duration
-    amplifier_sample_rate = float(intan_data['frequency_parameters']['amplifier_sample_rate'])
-    target_rate = 4.8e3 if create_egf else 250.0
-    time_down = down_sample_timeseries(intan_data['t_amplifier'].flatten(), amplifier_sample_rate, target_rate)
-    duration = float(time_down[-1] - time_down[0]) if len(time_down) > 1 else 0.0
-
-    # Create header limited to single channel
-    header = intan_to_lfp_header_dict(intan_data, egf=create_egf)
-    header['channels'] = [target_channel_name]
-    write_faux_set_file(header, session_name, output_dir, duration)
-
-    # Extract, filter, and convert only the target channel
-    chan_data = intan_data['amplifier_data'][target_idx]
-    irfiltered_data = iirfilt(
-        bandtype='low', data=chan_data, Fs=intan_sample_rate,
-        Wp=500, order=6, automatic=0, Rp=0.1, As=60, filttype='cheby1', showresponse=0
-    )
-    filtered_data = notch_filt(
-        irfiltered_data, Fs=intan_sample_rate, freq=60, band=10, order=2, showresponse=0
-    )
-
-    # Always create both EGF and EEG files
-    # Create EGF file (4.8 kHz)
-    egf_ephys_data = down_sample_timeseries(filtered_data, intan_sample_rate, 4.8e3)
-    egf_ephys_data = egf_ephys_data.astype('int16')
-    
-    # Create EGF header
-    egf_header = intan_to_lfp_header_dict(intan_data, egf=True)
-    egf_header['channels'] = [target_channel_name]
-    write_eeg_or_egf_file(egf_ephys_data, duration, egf_header, target_channel_name, session_name, output_dir, is_egf=True)
-    print(f"Created .egf file for {target_channel_name}")
-    
-    # Create EEG file (250 Hz) - downsample from egf data
-    eeg_ephys_data = down_sample_timeseries(egf_ephys_data.astype(np.float32), 4.8e3, 250)
-    # Scale int16 to int8 range
-    eeg_ephys_data = np.divide(eeg_ephys_data, 256.0)
-    eeg_ephys_data = np.clip(eeg_ephys_data, -128, 127)
-    eeg_ephys_data = eeg_ephys_data.astype('int8')
-    
-    # Create EEG header
-    eeg_header = intan_to_lfp_header_dict(intan_data, egf=False)
-    eeg_header['channels'] = [target_channel_name]
-    write_eeg_or_egf_file(eeg_ephys_data, duration, eeg_header, target_channel_name, session_name, output_dir, is_egf=False)
-    print(f"Created .eeg file for {target_channel_name}")
+    # Filter, anti-alias resample and scale with a per-channel gain written to the .set
+    # (write_tint_session; before 2026-12 the files read back at ~0.23x the true amplitude).
+    written = write_tint_session(intan_data, session_name, output_dir, channel_indices=[target_idx])
+    for name, egf_path, eeg_path, gain in written:
+        print(f"Created {os.path.basename(egf_path)} and {os.path.basename(eeg_path)} for {name} (gain {gain})")
 
     print(f"\nConversion complete!")
     print(f"Session name: {session_name}")
     print(f"Files saved to: {output_dir}")
-    print(f"Files created: {session_name}.set, {session_name}.{file_type.lower()}1, {session_name}.{file_type.lower()}2, etc.")
+    print(f"Files created: {session_name}.set, {session_name}.egf, {session_name}.eeg")
 
 
 if __name__ == "__main__":

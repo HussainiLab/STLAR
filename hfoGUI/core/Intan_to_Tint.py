@@ -11,65 +11,97 @@ import json
 
 import numpy as np
 
+ADC_FULLSCALE_MV = 1500        # written to the faux .set; bits2uV uses it with the per-channel gain
+EGF_FS, EEG_FS = 4800, 250
+
+
+def _resample(x, fs_in, fs_out):
+    """Anti-aliased rational resampling (scipy.signal.resample_poly)."""
+    from fractions import Fraction
+    fr = Fraction(float(fs_out) / float(fs_in)).limit_denominator(10000)
+    if abs(float(fr) * fs_in - fs_out) > 1e-6 * fs_out:
+        raise ValueError(f"Cannot resample {fs_in} Hz -> {fs_out} Hz exactly")
+    return scipy.signal.resample_poly(np.asarray(x, dtype=float), fr.numerator, fr.denominator)
+
+
+def intan_channel_to_lfp(chan_uV, fs_in, lowpass_hz=500, notch_hz=60):
+    """
+    One Intan amplifier channel (uV at fs_in) -> (egf_uV at 4.8 kHz, eeg_uV at 250 Hz), both float.
+
+    Low-pass (Chebyshev-I, 500 Hz, as before) and notch at the native rate, then anti-aliased
+    resampling: native -> 4.8 kHz, and 4.8 kHz -> 250 Hz (removes > 125 Hz before decimating).
+    """
+    y = iirfilt(bandtype='low', data=np.asarray(chan_uV, dtype=float), Fs=fs_in, Wp=lowpass_hz, order=6,
+                automatic=0, Rp=0.1, As=60, filttype='cheby1', showresponse=0)
+    if notch_hz:
+        y = notch_filt(y, Fs=fs_in, freq=notch_hz, band=10, order=2, showresponse=0)
+    egf = _resample(y, fs_in, EGF_FS)
+    eeg = _resample(egf, EGF_FS, EEG_FS)
+    return egf, eeg
+
+
+def tint_gain_for(peak_uV, adc_fullscale_mv=ADC_FULLSCALE_MV, headroom=1.1):
+    """Largest integer Axona-style gain whose full scale (adc_fullscale_mv*1000/gain uV) still holds
+    peak_uV*headroom, so int16/int8 samples use as much of their range as possible."""
+    peak = max(float(peak_uV) * headroom, 1e-9)
+    return max(1, int(np.floor(adc_fullscale_mv * 1000.0 / peak)))
+
+
+def write_tint_session(intan_data: dict, session_name: str, output_dir: str, channel_indices=None,
+                       lowpass_hz=500, notch_hz=60):
+    """
+    Convert Intan amplifier channels to Tint .egf/.eeg files plus a faux .set.
+
+    Output channel j (0-based, in the order of channel_indices; default all channels) is written as
+    <session>.egf / .eeg for j = 0 and .egf<j+1> / .eeg<j+1> otherwise, mapped in the .set by
+    EEG_ch_<j+1> -> j+1 with gain_ch_<j> = that channel's gain. Samples are stored as
+    round(uV / scalar) with scalar = ADC_fullscale_mv*1000 / (gain * 32768) for .egf and
+    (gain * 128) for .eeg, so ReadEEG + bits2uV returns microvolts.
+
+    Returns the list of (channel name, egf path, eeg path, gain).
+    """
+    fs_in = float(intan_data['frequency_parameters']['amplifier_sample_rate'])
+    chans = intan_data['amplifier_channels']
+    data = intan_data['amplifier_data']
+    if channel_indices is None:
+        channel_indices = list(range(len(chans)))
+    if fs_in < EGF_FS:
+        raise ValueError(f"Intan rate {fs_in} Hz is below the 4.8 kHz .egf rate")
+    os.makedirs(output_dir, exist_ok=True)
+    duration = data.shape[1] / fs_in
+
+    out, gains = [], []
+    for j, k in enumerate(channel_indices):
+        egf, eeg = intan_channel_to_lfp(data[k], fs_in, lowpass_hz, notch_hz)
+        gain = tint_gain_for(max(np.max(np.abs(egf)), np.max(np.abs(eeg))))
+        s16 = ADC_FULLSCALE_MV * 1000.0 / (gain * 32768)
+        s8 = ADC_FULLSCALE_MV * 1000.0 / (gain * 128)
+        egf_bits = np.clip(np.round(egf / s16), -32768, 32767).astype(np.int16)
+        eeg_bits = np.clip(np.round(eeg / s8), -128, 127).astype(np.int8)
+        name = chans[k].get('native_channel_name', str(k))
+        hdr = intan_to_lfp_header_dict(intan_data, True)
+        write_eeg_or_egf_file(egf_bits, duration, hdr, name, session_name, output_dir, is_egf=True, file_index=j)
+        write_eeg_or_egf_file(eeg_bits, duration, hdr, name, session_name, output_dir, is_egf=False, file_index=j)
+        sfx = '' if j == 0 else str(j + 1)
+        out.append((name, os.path.join(output_dir, f"{session_name}.egf{sfx}"),
+                    os.path.join(output_dir, f"{session_name}.eeg{sfx}"), gain))
+        gains.append(gain)
+
+    hdr = intan_to_lfp_header_dict(intan_data, False)
+    hdr['channels'] = [chans[k].get('native_channel_name', str(k)) for k in channel_indices]
+    write_faux_set_file(hdr, session_name, output_dir, duration, channel_gains=gains)
+    return out
+
+
 def create_eeg_and_egf_files(intan_data: dict, session_name: str, output_dir: str):
-    """
-    """
-    intan_sample_rate = intan_data['frequency_parameters']['amplifier_sample_rate']
-    lfp_ephys_data = intan_ephys_to_lfp_dict(intan_data)
-    time = lfp_ephys_data['time']
-    duration = time[-1] - time[0]
+    """Convert ALL amplifier channels (see write_tint_session).
 
-    efg_header = intan_to_lfp_header_dict(intan_data, True)
-
-    eeg_header = intan_to_lfp_header_dict(intan_data, False)
-
-    write_faux_set_file(eeg_header, session_name, output_dir, duration)
-
-    for channel in lfp_ephys_data:
-        if channel == 'time':
-            continue
-        else:
-            irfiltered_data = iirfilt(bandtype='low', data=lfp_ephys_data[channel], Fs=intan_sample_rate, Wp=500, order=6,automatic=0, Rp=0.1, As=60, filttype='cheby1', showresponse=0)
-
-            filtered_data = notch_filt(irfiltered_data, Fs=intan_sample_rate, freq=60, band=10,order=2, showresponse=0)
+    Before 2026-12 this decimated to 4.8 kHz, then filtered and decimated AGAIN as if the data were
+    still at the Intan rate: files held ~1/6 of the recording and almost no signal."""
+    return write_tint_session(intan_data, session_name, output_dir)
 
 
-            # EGF
-            egf_ephys_data = down_sample_timeseries(filtered_data, intan_sample_rate, 4.8e3)
-
-            # converting the data from uV to int16
-            #egf_ephys_data = (egf_ephys_data / scalar16)
-
-            # ensuring the appropriate range of the values
-            #egf_ephys_data[np.where(egf_ephys_data > 32767)] = 32767
-            #egf_ephys_data[np.where(egf_ephys_data < -32768)] = -32768
-
-            egf_ephys_data = egf_ephys_data.astype(np.int16)
-
-
-            write_eeg_or_egf_file(egf_ephys_data, duration, efg_header, channel, session_name, output_dir, is_egf=True)
-
-
-            # EEG - downsample from egf (4800 Hz) to 250 Hz
-            try:
-                # Convert to float for downsampling to avoid integer overflow issues
-                eeg_ephys_data = down_sample_timeseries(egf_ephys_data.astype(np.float32), 4.8e3, 250)
-
-                # converting data from int16 to int8 - scale down by 256 and clip to int8 range
-                eeg_ephys_data = np.divide(eeg_ephys_data, 256.0)
-                eeg_ephys_data = np.clip(eeg_ephys_data, -128, 127)
-                eeg_ephys_data = eeg_ephys_data.astype(np.int8)
-
-                write_eeg_or_egf_file(eeg_ephys_data, duration, eeg_header, channel, session_name, output_dir, is_egf=False)
-                print(f"Successfully created .eeg file for channel {channel}")
-            except Exception as e:
-                print(f"Error creating .eeg file for channel {channel}: {e}")
-                import traceback
-                traceback.print_exc()
-
-
-
-def write_eeg_or_egf_file(lfp_single_unit_data, duration,lfp_header_dict, channel_name, session_name, output_dir, is_egf=False):
+def write_eeg_or_egf_file(lfp_single_unit_data, duration,lfp_header_dict, channel_name, session_name, output_dir, is_egf=False, file_index=None):
     """Writes a single channel of eeg data to a .eeg file.
 
     Parameters
@@ -91,8 +123,12 @@ def write_eeg_or_egf_file(lfp_single_unit_data, duration,lfp_header_dict, channe
             (Writes a .eeg file to the output directory without returning an output.)
     """
 
-    if is_egf:
-        # For channel 000, use .egf without suffix; for others, use .egf### with channel number
+    if file_index is not None:
+        # Output channel j -> .egf/.eeg (j = 0) or .egf<j+1>/.eeg<j+1>, matching EEG_ch_<j+1> in the .set
+        filepath = os.path.join(output_dir, session_name + ('.egf' if is_egf else '.eeg') +
+                                ('' if file_index == 0 else str(file_index + 1)))
+    elif is_egf:
+        # Legacy naming from the native channel number (collides across ports, e.g. A-000 / B-000)
         if channel_name[-3:] == '000':
             filepath = os.path.join(output_dir, session_name + '.egf')
         else:
@@ -182,9 +218,9 @@ def write_eeg_or_egf_file(lfp_single_unit_data, duration,lfp_header_dict, channe
 
     # write the data to the file
     if is_egf:
-        data = struct.pack('<%dh' % (num_samples), *[np.int16(data_value) for data_value in lfp_single_unit_data.tolist()])
+        data = np.asarray(lfp_single_unit_data).astype('<i2').tobytes()
     else:
-        data = struct.pack('<%db' % (num_samples), *[np.int8(data_value) for data_value in lfp_single_unit_data.tolist()])
+        data = np.asarray(lfp_single_unit_data).astype('i1').tobytes()
 
 
     with open(filepath, 'rb+') as f:
@@ -563,7 +599,7 @@ def get_set_header(set_filename):
     return header
 
 
-def write_faux_set_file(intan_header_dict, session_name, output_dir, duration):
+def write_faux_set_file(intan_header_dict, session_name, output_dir, duration, channel_gains=None):
     set_filepath = os.path.join(output_dir, session_name + '.set')
 
     # Derive timing information from session name if possible
@@ -607,9 +643,10 @@ def write_faux_set_file(intan_header_dict, session_name, output_dir, duration):
     gains = []
     eeg_ch_map = []
     save_eeg = []
-    default_gain = 192  # Intan RHD2000 datasheet default gain V/V
+    default_gain = 192  # legacy value when no per-channel gains are given (NOT a correct uV scaling)
     for idx, _ in enumerate(intan_header_dict['channels']):
-        gains.append(f"gain_ch_{idx} {default_gain}")
+        g = default_gain if channel_gains is None else int(channel_gains[idx])
+        gains.append(f"gain_ch_{idx} {g}")
         eeg_ch_id = idx + 1
         eeg_ch_map.append(f"EEG_ch_{eeg_ch_id} {eeg_ch_id}")
         save_eeg.append(f"saveEEG_ch_{eeg_ch_id} 1")
