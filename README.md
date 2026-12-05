@@ -85,7 +85,7 @@ pip install -r requirements.txt
 ### Spatial Analysis
 - Arena heatmaps and trajectory-aware mapping
 - PSD across positions and chunks
-- **Polar binning for circular arenas** — 2-ring × 8-sector equal-area bins; 4×4 bins for rectangular arenas
+- **Polar binning for circular arenas** — 2-ring × 8-sector equal-area bins; 4×4 bins for rectangular arenas (`--arena circle|square` overrides the automatic guess; recommended for comparable outputs)
 - **Position-resolved bin power** — band power is estimated in 1-s segments (50% overlap) and attributed to the bin occupied at each segment's centre; a bin's value is the mean power recorded there (bins without data are empty, not 0). A whole-recording table (`*_mean_power_overall`) is exported alongside the per-chunk tables.
 - **Chunk-size optimisation** — 30 s recommended for open-field; 1 s for near-continuous instantaneous frequency mapping
 - **Speed gating** — `--speed-min` and `--speed-max` gate the LFP as well as the positions (e.g., rest <5 cm/s, active ≥5 cm/s): only 1-s segments in which every position sample is inside the range contribute, and bin geometry is always taken from the full trajectory

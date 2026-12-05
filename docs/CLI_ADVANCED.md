@@ -156,6 +156,8 @@ python -m stlar batch-ssm recordings/ --ppm 485 --chunk-size 60 --export-binned-
 
 Useful options:
 - `--chunk-size`
+- `--ppm` — pixels per metre. If omitted, each `.pos` header's `pixels_per_metre` is used (with a warning: it is wrong for some rigs/eras). Before 2026-12 the default was a fixed 600.
+- `--arena auto|circle|square` — binned-map geometry (polar 2×8 or 4×4). `auto` guesses from the trajectory and can flip for the same box when coverage is sparse; set it explicitly when comparing recordings.
 - `--speed-min`, `--speed-max` — gate the LFP, not just the positions: only 1-s segments in which every position sample lies inside the range contribute to the per-chunk power and to the binned maps. With the default 0–100 cm/s the per-chunk time series is the whole-chunk Welch estimate.
 - `--export-binned-jpgs`, `--export-binned-csvs`
 - `--plot-trajectory`

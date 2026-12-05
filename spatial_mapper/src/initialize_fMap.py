@@ -143,7 +143,7 @@ def compute_polar_binned_analysis(pos_x, pos_y, pos_t, n_chunks, chunk_size, seg
     }
 
 def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: str, 
-                    low_speed: float, high_speed: float) -> tuple:
+                    low_speed: float, high_speed: float, arena: str = "auto") -> tuple:
     
     '''
         Master function for data acquisition, validation, and frequency map compute. 
@@ -151,7 +151,8 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
         Params:
             files (list):
                 List of filepaths for eeg/egf and position file
-            ppm (int):
+            arena (str): 'auto' (detect from trajectory), 'circle' (polar 2x8 bins) or 'square' (4x4).
+            ppm (int | None): None -> the .pos header's pixels_per_metre.
                 Pixel per meter value
             chunk_size (int):
                 Size of chunks in seconds
@@ -204,8 +205,16 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
         pos_t = pos_t[mask]
     
     # Detect arena shape
-    arena_shape = detect_arena_shape(pos_x, pos_y)
-    print(f"  → Detected Arena Shape: {arena_shape}")
+    detected = detect_arena_shape(pos_x, pos_y)
+    if arena in ("circle", "square"):
+        # explicit choice: auto-detection flips around its R99 cutoff for the same box when coverage
+        # is sparse (12 of 426 AD-LFP open-field recordings), mixing 4x4 and polar outputs
+        # (the label must not contain another shape's name: callers test `"Circle" in arena_shape`)
+        arena_shape = ("Circle" if arena == "circle" else "Square") + " (set by user)"
+        print(f"  → Auto-detection would have said: {detected}")
+    else:
+        arena_shape = detected
+    print(f"  → Arena Shape: {arena_shape}")
     if hasattr(self, 'signals') and hasattr(self.signals, 'text_progress'):
         self.signals.text_progress.emit(f"Arena Shape: {arena_shape}")
     

@@ -438,7 +438,7 @@ def plot_trajectory_with_eois(output_path, pos_x_chunks, pos_y_chunks, eoi_segme
 
     traj_x = _to_cm(traj_x)
     traj_y = _to_cm(traj_y)
-    unit = "cm" if ppm is not None and ppm > 0 else "px"
+    unit = "cm"   # positions are always cm after loading (ppm given or taken from the .pos header)
 
     if traj_x.size and traj_y.size:
         min_x, max_x = float(np.min(traj_x)), float(np.max(traj_x))
@@ -622,7 +622,7 @@ Examples:
   python batch_ssm.py data/recording.eeg --ppm 485 --chunk-size 30 --speed-min 5 --speed-max 20
   
   # Batch directory with custom output
-  python batch_ssm.py data/recordings/ --ppm 600 --speed-min 0 --speed-max 100 -o results/
+  python batch_ssm.py data/recordings/ --ppm 485 --arena circle --speed-min 0 --speed-max 100 -o results/
         """
     )
     
@@ -639,9 +639,19 @@ Examples:
     
     parser.add_argument(
         "--ppm",
-        type=int,
-        default=600,
-        help="Pixels per meter for position data (default: 600)"
+        type=float,
+        default=None,
+        help="Pixels per metre for position data. Default: the .pos header's pixels_per_metre "
+             "(check it - some rigs/eras store a wrong value). Before 2026-12 the default was a fixed 600."
+    )
+
+    parser.add_argument(
+        "--arena",
+        choices=["auto", "circle", "square"],
+        default="auto",
+        help="Arena shape for binned maps: circle -> 2x8 polar bins, square -> 4x4 bins. 'auto' "
+             "(default) guesses from the trajectory, which can flip for the same box when coverage "
+             "is sparse; set it explicitly for comparable outputs across recordings"
     )
     
     parser.add_argument(
@@ -712,6 +722,10 @@ Examples:
         sys.exit(1)
     
     # Check if input is a directory or file
+    if args.ppm is None:
+        print("! --ppm not given: using pixels_per_metre from each .pos header. Check it - the header "
+              "value is wrong for some rigs/eras (e.g. 300 instead of 485 for the 2016-18 AD-LFP data).")
+
     if os.path.isdir(args.input_path):
         # Directory mode - process all recordings
         print(f"\n{'='*60}")
@@ -749,7 +763,8 @@ Examples:
                     export_binned_jpgs=args.export_binned_jpgs,
                     export_binned_csvs=args.export_binned_csvs,
                     plot_trajectory=args.plot_trajectory,
-                    eoi_file_override=args.eoi_file
+                    eoi_file_override=args.eoi_file,
+                    arena=args.arena
                 )
                 success_count += 1
             except Exception as e:
@@ -794,7 +809,8 @@ Examples:
                     export_binned_jpgs=args.export_binned_jpgs,
                 export_binned_csvs=args.export_binned_csvs,
                 plot_trajectory=args.plot_trajectory,
-                eoi_file_override=args.eoi_file
+                eoi_file_override=args.eoi_file,
+                arena=args.arena
             )
         except Exception as e:
             print(f"\n✗ Error during processing: {e}")
@@ -810,8 +826,9 @@ def timeout_handler(signum, frame):
     raise TimeoutError("Processing timeout exceeded")
 
 def process_single_file(electrophys_file, pos_file, output_dir, ppm, chunk_size, 
-                        low_speed, high_speed, window_type, export_binned_jpgs=False, export_binned_csvs=False, plot_trajectory=False, eoi_file_override=None, timeout_seconds=300):
+                        low_speed, high_speed, window_type, export_binned_jpgs=False, export_binned_csvs=False, plot_trajectory=False, eoi_file_override=None, timeout_seconds=300, arena="auto"):
     """Process a single EEG/EGF file with timeout protection"""
+    os.makedirs(output_dir, exist_ok=True)   # -o to a new folder used to crash at the first export
     
     # Monitor memory at start
     process = psutil.Process()
@@ -842,7 +859,8 @@ def process_single_file(electrophys_file, pos_file, output_dir, ppm, chunk_size,
             chunk_size=chunk_size,
             window_type=window_type,
             low_speed=low_speed,
-            high_speed=high_speed
+            high_speed=high_speed,
+            arena=arena
         )
         print("[2/5] Data processing complete")
     except Exception as e:
