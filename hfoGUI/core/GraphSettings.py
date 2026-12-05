@@ -1150,7 +1150,13 @@ class GraphSettingsWindows(QtWidgets.QWidget):
                     posy = scipy.ndimage.convolve(posy, B, mode='nearest')
 
                     speed = speed2D(posx, posy, post)
-                    self.loaded_sources[source_filename] = [speed, 50]  # the raw data, [position, pos Fs]
+                    # Frames were dropped above (bad tracking / NaN), so the trace is not evenly
+                    # sampled; consumers index it as trace[int(t * Fs_pos)]. Resample onto t = k/Fs_pos.
+                    # (linear across gaps, no NaN: the plotting code below uses np.amax/np.amin)
+                    _t = np.asarray(post, dtype=float).ravel()
+                    _grid = np.arange(0.0, _t[-1] + 0.5 / Fs_pos, 1.0 / Fs_pos)
+                    speed = np.interp(_grid, _t, np.asarray(speed, dtype=float).ravel())
+                    self.loaded_sources[source_filename] = [speed, Fs_pos]  # [speed (cm/s), pos Fs]
 
                     speed = None
                     posx = None

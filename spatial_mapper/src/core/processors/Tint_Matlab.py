@@ -226,7 +226,8 @@ def getpos(pos_fpath, ppm, method='', flip_y=True):
         with open(pos_fpath, 'rb+') as f:
             '''get_pos for one_spot'''
             pos_data = f.read()  # all the position data values (including header)
-            pos_data = pos_data[len(headers):-12]  # removes the header values
+            _i = pos_data.find(b'data_start') + len('data_start'); _j = pos_data.find(b'\r\ndata_end', _i)
+            pos_data = pos_data[_i:(_j if _j >= 0 else len(pos_data))]  # locate data in the RAW bytes  # removes the header values
 
             byte_string = 'i8h'
             sample_size = struct.calcsize(f'>{byte_string}')
@@ -475,7 +476,7 @@ def arena_config(posx, posy, ppm, center, flip_y=True):
         # flip the y axis
         posy = 100 * (-posy + center[1]) / conversion
     else:
-        posy = 100 * (posy + center[1]) / conversion
+        posy = 100 * (posy - center[1]) / conversion
 
     return posx, posy
 
@@ -537,7 +538,7 @@ def removeNan(posx, posy, post):
     """Remove any NaNs from the end of the array"""
     removeNan = True
     while removeNan:
-        if np.isnan(posx[-1]):
+        if len(posx) and np.isnan(posx[-1]):
             posx = posx[:-1]
             posy = posy[:-1]
             post = post[:-1]

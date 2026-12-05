@@ -315,88 +315,34 @@ def _process_consensus_file(data_path: Path, set_path: Optional[Path], args: arg
 
 
 
-def _compute_speed_at_events(events_ms, pos_file, custom_ppm, fs_eeg, verbose=False):
+def _compute_speed_at_events(events_ms, pos_file, custom_ppm, fs_eeg=None, verbose=False):
     """
-    Compute animal speed at event times from .pos file.
-    
-    Parameters:
-    -----------
-    events_ms : np.ndarray of shape (N, 2)
-        Event times in milliseconds [start_ms, stop_ms]
-    pos_file : Path or str
-        Path to .pos file
-    custom_ppm : int or float
-        Pixels per meter for position conversion
-    fs_eeg : float
-        EEG sampling rate (for time alignment)
-    verbose : bool
-        Print debug info
-        
-    Returns:
-    --------
-    np.ndarray of shape (N,) or None
-        Mean speed (cm/s) at each event, or None if pos file not found
+    Animal speed (cm/s) at each event's midpoint, from the .pos file.
+
+    Uses animal_tracking.load_speed: positions in cm (custom_ppm; the .pos header value only if
+    custom_ppm is None), bad tracking removed, 0.4-s smoothing, speed2D, then interpolation at the
+    event time. (Before 2026-12 this used raw pixels per frame, ignored custom_ppm and indexed the
+    speed trace as if no frames had been dropped.)  fs_eeg is unused and kept for compatibility.
+
+    Returns np.ndarray (N,) (NaN where tracking is missing) or None if the .pos file is unusable.
     """
     try:
-        from .core.Tint_Matlab import getpos, speed2D
-        
-        pos_file = Path(pos_file) if isinstance(pos_file, str) else pos_file
+        from .core.animal_tracking import load_speed, speed_at_times
+        pos_file = Path(pos_file)
         if not pos_file.exists():
             if verbose:
                 print(f"    Position file not found: {pos_file}")
             return None
-        
+        if custom_ppm is None:
+            print(f"    Warning: no --ppm given; using pixels_per_metre from {pos_file.name} "
+                  f"(check it: some rigs/eras store a wrong value)")
+        t, v = load_speed(pos_file, custom_ppm)
+        ev = np.asarray(events_ms, dtype=float).reshape(-1, 2)
+        speeds = speed_at_times(t, v, ev.mean(axis=1) / 1000.0)
         if verbose:
-            print(f"    Loading position data from {pos_file.name}...")
-        
-        # Load raw position data without arena transformations
-        x_raw, y_raw, t_raw, fs_pos = getpos(str(pos_file), arena='Linear Track', method='raw', custom_ppm=custom_ppm)
-        
-        if x_raw is None or len(x_raw) == 0:
-            if verbose:
-                print("    Position data empty or invalid")
-            return None
-        
-        # Clean position data
-        x_clean = x_raw.flatten().copy().astype(float)
-        y_clean = y_raw.flatten().copy().astype(float)
-        t_clean = t_raw.flatten().copy().astype(float)
-        
-        # Remove missing data markers and NaNs
-        x_clean[x_clean == 1023] = np.nan
-        y_clean[y_clean == 1023] = np.nan
-        
-        valid_idx = ~(np.isnan(x_clean) | np.isnan(y_clean))
-        if np.sum(valid_idx) == 0:
-            if verbose:
-                print("    No valid position data after cleaning")
-            return None
-        
-        x_clean = x_clean[valid_idx]
-        y_clean = y_clean[valid_idx]
-        t_clean = t_clean[valid_idx]
-        
-        # Compute 2D speed
-        speed_trace = speed2D(x_clean.reshape(-1, 1), y_clean.reshape(-1, 1), t_clean.reshape(-1, 1))
-        speed_trace = np.asarray(speed_trace, dtype=np.float32).flatten()
-        
-        if verbose:
-            print(f"    Computed speed trace: {len(speed_trace)} samples at {fs_pos} Hz")
-        
-        # Sample speed at each event  (use midpoint of event)
-        speed_at_events = []
-        for s_ms, e_ms in events_ms:
-            # Event midpoint in seconds
-            midpoint_sec = (s_ms + e_ms) / 2000.0
-            # Convert to position sampling index
-            idx = int(midpoint_sec * fs_pos)
-            idx = max(0, min(idx, len(speed_trace) - 1))
-            
-            speed_val = speed_trace[idx]
-            speed_at_events.append(speed_val)
-        
-        return np.array(speed_at_events, dtype=float)
-        
+            print(f"    Speed at {len(speeds)} events from {pos_file.name} "
+                  f"(median {np.nanmedian(speeds) if len(speeds) else float('nan'):.2f} cm/s)")
+        return speeds
     except Exception as e:
         if verbose:
             import traceback
@@ -566,7 +512,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_dl.add_argument('--region', choices=['None', 'LEC', 'Hippocampus', 'MEC'], default='None',
                            help='Brain region preset (None, LEC, Hippocampus, MEC; default: None)')
     prepare_dl.add_argument('--pos-file', help='Optional .pos file for behavior gating with speed data')
-    prepare_dl.add_argument('--ppm', type=int, help='Pixels per metre for .pos file (e.g., 485)')
+    prepare_dl.add_argument('--ppm', type=float, help='Pixels per metre for .pos file (e.g., 485)')
     prepare_dl.add_argument('--prefix', default='seg', help='Prefix for segment filenames (default: seg)')
     prepare_dl.add_argument('--skip-bits2uv', action='store_true', help='Skip bits-to-uV conversion')
     prepare_dl.add_argument('--split-train-val', action='store_true', help='Split manifest into train/val sets')
@@ -615,7 +561,7 @@ def build_parser() -> argparse.ArgumentParser:
     metrics_parser.add_argument('--speed-min', type=float, help='Override min speed for behavior gating (cm/s)')
     metrics_parser.add_argument('--speed-max', type=float, help='Override max speed for behavior gating (cm/s)')
     metrics_parser.add_argument('--pos-file', help='Optional .pos file for computing speed during behavior gating')
-    metrics_parser.add_argument('--ppm', type=int, help='Pixels per meter for .pos file conversion (e.g., 500, 600)')
+    metrics_parser.add_argument('--ppm', type=float, help='Pixels per meter for .pos file conversion (e.g., 500, 600)')
     metrics_parser.add_argument('--save-filtered', action='store_true', help='Save preset-annotated filtered scores to filtered_scores/ subdirectory')
     metrics_parser.add_argument('-o', '--output', help='Output directory for metrics (default: scores parent dir)')
     metrics_parser.add_argument('-v', '--verbose', action='store_true', help='Verbose logging')
@@ -632,7 +578,7 @@ def build_parser() -> argparse.ArgumentParser:
     filter_parser.add_argument('--speed-min', type=float, help='Override min speed for behavior gating (cm/s)')
     filter_parser.add_argument('--speed-max', type=float, help='Override max speed for behavior gating (cm/s)')
     filter_parser.add_argument('--pos-file', help='Optional .pos file for computing speed during behavior gating')
-    filter_parser.add_argument('--ppm', type=int, help='Pixels per meter for .pos file conversion (e.g., 500, 600)')
+    filter_parser.add_argument('--ppm', type=float, help='Pixels per meter for .pos file conversion (e.g., 500, 600)')
     filter_parser.add_argument('-o', '--output', help='Output directory for filtered scores (default: scores parent dir)')
     filter_parser.add_argument('-v', '--verbose', action='store_true', help='Verbose logging')
 
@@ -971,37 +917,12 @@ def _process_single_session(eoi_path, egf_path, output_dir, args, region_preset)
     
     if pos_file_path:
         try:
-            from .core.Tint_Matlab import getpos, speed2D
-            # Load raw position data first, without arena-specific transformations
-            x_raw, y_raw, t_raw, fs_speed = getpos(str(pos_file_path), arena='Linear Track', method='raw', custom_ppm=args.ppm)
-            
-            # Only proceed if we got valid position data
-            if x_raw is not None and len(x_raw) > 0 and x_raw.size > 0:
-                # Flatten and remove obvious bad values (1023 = missing in Axona system)
-                x_clean = x_raw.flatten().copy()
-                y_clean = y_raw.flatten().copy()
-                t_clean = t_raw.flatten().copy()
-                
-                # Replace 1023 (missing data marker) with NaN
-                x_clean[x_clean == 1023] = np.nan
-                y_clean[y_clean == 1023] = np.nan
-                
-                # Remove remaining NaNs
-                valid_idx = ~(np.isnan(x_clean) | np.isnan(y_clean))
-                if np.sum(valid_idx) > 0:
-                    x_clean = x_clean[valid_idx]
-                    y_clean = y_clean[valid_idx]
-                    t_clean = t_clean[valid_idx]
-                    
-                    # Calculate 2D speed from x, y coordinates
-                    speed_data = speed2D(x_clean.reshape(-1, 1), y_clean.reshape(-1, 1), t_clean.reshape(-1, 1))
-                    speed_signal = (np.asarray(speed_data, dtype=np.float32).flatten(), fs_speed)
-                    if args.verbose:
-                        print(f"Loaded POS speed data: {speed_signal[0].shape} samples at {fs_speed} Hz")
-                else:
-                    print(f"Warning: POS file has no valid position data after cleaning, behavior gating disabled")
-            else:
-                print(f"Warning: POS file loaded but no position samples found, behavior gating disabled")
+            from .core.animal_tracking import uniform_speed
+            if args.ppm is None:
+                print(f"Warning: no --ppm given; using pixels_per_metre from {Path(pos_file_path).name}")
+            speed_signal = uniform_speed(str(pos_file_path), args.ppm, fs=50.0)   # cm/s on t = k/50 s
+            if args.verbose:
+                print(f"Loaded POS speed data: {speed_signal[0].shape} samples at {speed_signal[1]} Hz")
         except Exception as e:
             if args.verbose:
                 import traceback
@@ -1834,13 +1755,13 @@ def run_metrics_batch(args: argparse.Namespace):
 
             # Compute speed if behavior gating is enabled and we have position data
             behavior_flag = args.behavior_gating or (preset.get('behavior_gating', False) if preset else False)
-            if behavior_flag and hasattr(args, 'ppm') and args.ppm and hasattr(args, 'pos_file') and args.pos_file:
+            if behavior_flag and getattr(args, 'pos_file', None):
                 pos_file = Path(args.pos_file).expanduser()
                 if 'Speed(cm/s):' not in df.columns:  # Only compute if not already in file
                     speed_values = _compute_speed_at_events(
                         np.column_stack((starts, stops)),
                         pos_file,
-                        args.ppm,
+                        getattr(args, 'ppm', None),
                         fs_eeg=50,  # Position file sampling rate is typically 50 Hz
                         verbose=args.verbose
                     )
@@ -1940,13 +1861,13 @@ def run_filter_scores(args: argparse.Namespace):
         durations_ms = stops - starts
 
         # Compute speed if behavior gating is enabled and we have position data
-        if args.behavior_gating and hasattr(args, 'ppm') and args.ppm and hasattr(args, 'pos_file') and args.pos_file:
+        if args.behavior_gating and getattr(args, 'pos_file', None):
             pos_file = Path(args.pos_file).expanduser()
             if 'Speed(cm/s):' not in df.columns:  # Only compute if not already in file
                 speed_values = _compute_speed_at_events(
                     np.column_stack((starts, stops)),
                     pos_file,
-                    args.ppm,
+                    getattr(args, 'ppm', None),
                     fs_eeg=50,  # Position file sampling rate is typically 50 Hz
                     verbose=args.verbose
                 )

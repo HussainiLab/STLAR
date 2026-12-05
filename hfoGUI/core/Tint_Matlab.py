@@ -146,36 +146,36 @@ def getpos(pos_fpath, arena, method='', flip_y=True, custom_ppm=None):
                 headers += 'data_start'
                 break  # break out of for loop once header has finished
             elif 'duration' in str(line):
-                headers += line.decode(encoding='UTF-8')
+                headers += line.decode('latin-1')
             elif 'num_pos_samples' in str(line):
-                num_pos_samples = int(line.decode(encoding='UTF-8')[len('num_pos_samples '):])
-                headers += line.decode(encoding='UTF-8')
+                num_pos_samples = int(line.decode('latin-1')[len('num_pos_samples '):])
+                headers += line.decode('latin-1')
             elif 'bytes_per_timestamp' in str(line):
-                bytes_per_timestamp = int(line.decode(encoding='UTF-8')[len('bytes_per_timestamp '):])
-                headers += line.decode(encoding='UTF-8')
+                bytes_per_timestamp = int(line.decode('latin-1')[len('bytes_per_timestamp '):])
+                headers += line.decode('latin-1')
             elif 'bytes_per_coord' in str(line):
-                bytes_per_coord = int(line.decode(encoding='UTF-8')[len('bytes_per_coord '):])
-                headers += line.decode(encoding='UTF-8')
+                bytes_per_coord = int(line.decode('latin-1')[len('bytes_per_coord '):])
+                headers += line.decode('latin-1')
             elif 'timebase' in str(line):
-                timebase = (line.decode(encoding='UTF-8')[len('timebase '):]).split(' ')[0]
-                headers += line.decode(encoding='UTF-8')
+                timebase = (line.decode('latin-1')[len('timebase '):]).split(' ')[0]
+                headers += line.decode('latin-1')
             elif 'pixels_per_metre' in str(line):
-                ppm = float(line.decode(encoding='UTF-8')[len('pixels_per_metre '):])
-                headers += line.decode(encoding='UTF-8')
+                ppm = float(line.decode('latin-1')[len('pixels_per_metre '):])
+                headers += line.decode('latin-1')
             elif 'min_x' in str(line) and 'window' not in str(line):
-                min_x = int(line.decode(encoding='UTF-8')[len('min_x '):])
-                headers += line.decode(encoding='UTF-8')
+                min_x = int(line.decode('latin-1')[len('min_x '):])
+                headers += line.decode('latin-1')
             elif 'max_x' in str(line) and 'window' not in str(line):
-                max_x = int(line.decode(encoding='UTF-8')[len('max_x '):])
-                headers += line.decode(encoding='UTF-8')
+                max_x = int(line.decode('latin-1')[len('max_x '):])
+                headers += line.decode('latin-1')
             elif 'min_y' in str(line) and 'window' not in str(line):
-                min_y = int(line.decode(encoding='UTF-8')[len('min_y '):])
-                headers += line.decode(encoding='UTF-8')
+                min_y = int(line.decode('latin-1')[len('min_y '):])
+                headers += line.decode('latin-1')
             elif 'max_y' in str(line) and 'window' not in str(line):
-                max_y = int(line.decode(encoding='UTF-8')[len('max_y '):])
-                headers += line.decode(encoding='UTF-8')
+                max_y = int(line.decode('latin-1')[len('max_y '):])
+                headers += line.decode('latin-1')
             elif 'pos_format' in str(line):
-                headers += line.decode(encoding='UTF-8')
+                headers += line.decode('latin-1')
                 if 't,x1,y1,x2,y2,numpix1,numpix2' in str(line):
                     two_spot = True
                 else:
@@ -183,18 +183,19 @@ def getpos(pos_fpath, arena, method='', flip_y=True, custom_ppm=None):
                     print('The position format is unrecognized!')
 
             elif 'sample_rate' in str(line):
-                sample_rate = float(line.decode(encoding='UTF-8').split(' ')[1])
-                headers += line.decode(encoding='UTF-8')
+                sample_rate = float(line.decode('latin-1').split(' ')[1])
+                headers += line.decode('latin-1')
 
             else:
-                headers += line.decode(encoding='UTF-8')
+                headers += line.decode('latin-1')
 
     if two_spot:
         '''Run when two spot mode is on, (one_spot has the same format so it will also run here)'''
         with open(pos_fpath, 'rb+') as f:
             '''get_pos for one_spot'''
             pos_data = f.read()  # all the position data values (including header)
-            pos_data = pos_data[len(headers):-12]  # removes the header values
+            _i = pos_data.find(b'data_start') + len('data_start'); _j = pos_data.find(b'\r\ndata_end', _i)
+            pos_data = pos_data[_i:(_j if _j >= 0 else len(pos_data))]  # locate data in the RAW bytes  # removes the header values
 
             byte_string = 'i8h'
 
@@ -229,8 +230,8 @@ def getpos(pos_fpath, arena, method='', flip_y=True, custom_ppm=None):
         # Use custom_ppm if provided, otherwise use ppm from file
         conversion_ppm = custom_ppm if custom_ppm is not None else ppm
 
-        x, y = arena_config(x, y, arena, conversion=conversion_ppm, center=np.asarray([np.mean([np.amin(x), np.amax(x)]),
-                                                                            np.mean([np.amin(y), np.amax(y)])]),
+        x, y = arena_config(x, y, arena, conversion=conversion_ppm, center=np.asarray([np.mean([np.nanmin(x), np.nanmax(x)]),
+                                                                            np.mean([np.nanmin(y), np.nanmax(y)])]),
                             flip_y=flip_y)
 
         # remove any NaNs at the end of the file
@@ -455,7 +456,7 @@ def arena_config(posx, posy, arena, conversion='', center='', flip_y=True):
         # flip the y axis
         posy = 100 * (-posy + center[1]) / conversion
     else:
-        posy = 100 * (posy + center[1]) / conversion
+        posy = 100 * (posy - center[1]) / conversion
 
     return posx, posy
 
@@ -517,7 +518,7 @@ def removeNan(posx, posy, post):
     """Remove any NaNs from the end of the array"""
     removeNan = True
     while removeNan:
-        if np.isnan(posx[-1]):
+        if len(posx) and np.isnan(posx[-1]):
             posx = posx[:-1]
             posy = posy[:-1]
             post = post[:-1]

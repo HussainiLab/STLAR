@@ -23,7 +23,7 @@ def grab_position_data(pos_path: str, ppm: int) -> tuple:
 
     Params:
         pos_path (str): Absolute path to the `.pos` file
-        ppm (int): Pixels per meter (overridden by file header if present)
+        ppm (int|None): Pixels per metre. Used as given; None -> the .pos header value
 
     Returns:
         Tuple: (pos_x, pos_y, pos_t, (pos_x_width, pos_y_width))
@@ -77,95 +77,71 @@ def grab_position_data(pos_path: str, ppm: int) -> tuple:
     return pos_x, pos_y, pos_t, (pos_x_width, pos_y_width)
 
 
-def getpos(pos_fpath, ppm, method="", flip_y=True):
+def _pos_header_and_data(pos_fpath):
+    """Return (header dict, raw sample bytes) of an Axona .pos file. The data block is located in the
+    RAW bytes (between 'data_start' and '\\r\\ndata_end'); reconstructing it from decoded header lines
+    misaligns the samples whenever a header line does not round-trip exactly."""
+    with open(pos_fpath, "rb") as f:
+        raw = f.read()
+    i = raw.find(b"data_start")
+    if i < 0:
+        raise ValueError("No data_start in %s" % pos_fpath)
+    j = raw.find(b"\r\ndata_end", i)
+    data = raw[i + len("data_start"): (j if j >= 0 else len(raw))]
+    hdr = {}
+    for line in raw[:i].decode("latin-1").splitlines():
+        parts = line.strip().split(None, 1)
+        if parts:
+            hdr[parts[0]] = parts[1].strip() if len(parts) > 1 else ""
+    return hdr, data
+
+
+def getpos(pos_fpath, ppm=None, method="", flip_y=True):
     """
-    Read Axona `.pos` file and return position and time arrays.
+    Read an Axona `.pos` file (pos_format t,x1,y1,x2,y2,numpix1,numpix2) and return positions.
+
+    ppm: pixels per metre. The CALLER's value is used when given; the header's pixels_per_metre only
+    when ppm is None. (The header value is wrong for some rigs/eras, e.g. 300 instead of 485 for the
+    2016-2018 AD-LFP recordings, so it must never silently override an explicit value.)
+    method='raw' returns pixel coordinates and timestamps in timebase units (frame counts).
 
     Returns:
-        x, y, t (column arrays), sample_rate (float)
+        x, y (cm, centred on the tracked range, y flipped if flip_y), t (s) as column arrays,
+        and the position sample rate (Hz).
     """
-    with open(pos_fpath, "rb+") as f:
-        headers = ""
-        for line in f:
-            if "data_start" in str(line):
-                headers += "data_start"
-                break
-            elif "duration" in str(line):
-                headers += line.decode(encoding="UTF-8")
-            elif "num_pos_samples" in str(line):
-                num_pos_samples = int(line.decode(encoding="UTF-8")[len("num_pos_samples "):])
-                headers += line.decode(encoding="UTF-8")
-            elif "bytes_per_timestamp" in str(line):
-                bytes_per_timestamp = int(line.decode(encoding="UTF-8")[len("bytes_per_timestamp "):])
-                headers += line.decode(encoding="UTF-8")
-            elif "bytes_per_coord" in str(line):
-                bytes_per_coord = int(line.decode(encoding="UTF-8")[len("bytes_per_coord "):])
-                headers += line.decode(encoding="UTF-8")
-            elif "timebase" in str(line):
-                timebase = (line.decode(encoding="UTF-8")[len("timebase "):]).split(" ")[0]
-                headers += line.decode(encoding="UTF-8")
-            elif "pixels_per_metre" in str(line):
-                ppm = float(line.decode(encoding="UTF-8")[len("pixels_per_metre "):])
-                headers += line.decode(encoding="UTF-8")
-            elif "min_x" in str(line) and "window" not in str(line):
-                min_x = int(line.decode(encoding="UTF-8")[len("min_x "):])
-                headers += line.decode(encoding="UTF-8")
-            elif "max_x" in str(line) and "window" not in str(line):
-                max_x = int(line.decode(encoding="UTF-8")[len("max_x "):])
-                headers += line.decode(encoding="UTF-8")
-            elif "min_y" in str(line) and "window" not in str(line):
-                min_y = int(line.decode(encoding="UTF-8")[len("min_y "):])
-                headers += line.decode(encoding="UTF-8")
-            elif "max_y" in str(line) and "window" not in str(line):
-                max_y = int(line.decode(encoding="UTF-8")[len("max_y "):])
-                headers += line.decode(encoding="UTF-8")
-            elif "pos_format" in str(line):
-                headers += line.decode(encoding="UTF-8")
-                if "t,x1,y1,x2,y2,numpix1,numpix2" in str(line):
-                    two_spot = True
-                else:
-                    two_spot = False
-                    print("The position format is unrecognized!")
-            elif "sample_rate" in str(line):
-                sample_rate = float(line.decode(encoding="UTF-8").split(" ")[1])
-                headers += line.decode(encoding="UTF-8")
-            else:
-                headers += line.decode(encoding="UTF-8")
+    hdr, data = _pos_header_and_data(pos_fpath)
+    fmt = hdr.get("pos_format", "")
+    if "t,x1,y1,x2,y2,numpix1,numpix2" not in fmt:
+        raise ValueError("Unsupported pos_format %r in %s" % (fmt, pos_fpath))
+    sample_rate = float(hdr.get("sample_rate", "50").split()[0])
+    timebase = float(hdr.get("timebase", "50").split()[0])
+    if ppm is None:
+        ppm = float(hdr.get("pixels_per_metre", "nan").split()[0])
+        if not np.isfinite(ppm) or ppm <= 0:
+            raise ValueError("No ppm given and no valid pixels_per_metre in %s" % pos_fpath)
 
-    if two_spot:
-        with open(pos_fpath, "rb+") as f:
-            pos_data = f.read()
-            pos_data = pos_data[len(headers):-12]
-            byte_string = "i8h"
-            pos_data = np.asarray(struct.unpack(">%s" % (num_pos_samples * byte_string), pos_data))
-            pos_data = pos_data.astype(float).reshape((num_pos_samples, 9))
+    rec = struct.calcsize(">i8h")
+    n = len(data) // rec
+    n_hdr = hdr.get("num_pos_samples", "").split()
+    if n_hdr and n_hdr[0].isdigit():
+        n = min(n, int(n_hdr[0]))
+    pos_data = np.asarray(struct.unpack(">" + "i8h" * n, data[:n * rec]), dtype=float).reshape((n, 9))
 
-        x = pos_data[:, 1]
-        y = pos_data[:, 2]
-        t = pos_data[:, 0]
+    x = pos_data[:, 1].reshape(-1, 1)
+    y = pos_data[:, 2].reshape(-1, 1)
+    t = pos_data[:, 0].reshape(-1, 1)
+    if method == "raw":
+        return x, y, t, sample_rate
 
-        x = x.reshape((len(x), 1))
-        y = y.reshape((len(y), 1))
-        t = t.reshape((len(t), 1))
-
-        if method == "raw":
-            return x, y, t, sample_rate
-
-        t = np.divide(t, float(timebase))
-
-        x[np.where(x == 1023)] = np.nan
-        y[np.where(y == 1023)] = np.nan
-
-        didFix, fixedPost = fixTimestamps(t)
-        if didFix:
-            t = fixedPost
-        t = t - t[0]
-
-        x, y = arena_config(x, y, ppm, center=centerBox(x, y), flip_y=flip_y)
-        x, y, t = removeNan(x, y, t)
-    else:
-        print("Haven't made any code for this part yet.")
-
+    t = t / timebase
+    x[x == 1023] = np.nan            # Axona marks lost tracking with 1023
+    y[y == 1023] = np.nan
+    didFix, fixedPost = fixTimestamps(t, 1.0 / sample_rate)
+    if didFix:
+        t = fixedPost
+    t = t - t[0]
+    x, y = arena_config(x, y, ppm, center=centerBox(x, y), flip_y=flip_y)
+    x, y, t = removeNan(x, y, t)
     return x.reshape((len(x), 1)), y.reshape((len(y), 1)), t.reshape((len(t), 1)), sample_rate
 
 
@@ -176,14 +152,14 @@ def arena_config(posx, posy, ppm, center, flip_y=True):
     if flip_y:
         posy = 100 * (-posy + center[1]) / conversion
     else:
-        posy = 100 * (posy + center[1]) / conversion
+        posy = 100 * (posy - center[1]) / conversion
     return posx, posy
 
 
 def removeNan(posx, posy, post):
     removeNanFlag = True
     while removeNanFlag:
-        if np.isnan(posx[-1]):
+        if len(posx) and np.isnan(posx[-1]):
             posx = posx[:-1]
             posy = posy[:-1]
             post = post[:-1]
@@ -208,7 +184,7 @@ def findCenter(NE, NW, SW, SE):
     return np.array([x, y])
 
 
-def fixTimestamps(post):
+def fixTimestamps(post, dt=0.02):
     post = np.asarray(post, dtype=float).flatten()
     first = float(post[0])
     N = len(post)
@@ -221,8 +197,7 @@ def fixTimestamps(post):
                 numZeros += 1
             else:
                 break
-        last = first + (N - 1 - numZeros) * 0.02
-        fixedPost = np.arange(first, last + 0.02, 0.02)
+        fixedPost = first + np.arange(N - numZeros) * dt
         fixedPost = fixedPost.reshape((len(fixedPost), 1))
     else:
         didFix = False
@@ -277,4 +252,42 @@ def speed2D(x, y, t):
     return v_convolved
 
 
-__all__ = ["grab_position_data", "speed2D"]
+def load_speed(pos_path, ppm=None):
+    """
+    Speed (cm/s) of the animal from an Axona .pos file, with the standard pipeline: positions in cm
+    (ppm as given, header value only if None), bad-tracking jumps (> 2 cm/frame) and lost-tracking
+    samples removed, 0.4-s boxcar smoothing of x/y, then speed2D.
+
+    Returns (t, speed): times (s) of the retained frames and the speed there (1-D arrays). Frames
+    are NOT evenly spaced after removal - look speeds up by time (speed_at_times / uniform_speed),
+    never by index.
+    """
+    import io, contextlib
+    with contextlib.redirect_stdout(io.StringIO()):
+        x, y, t, _ = grab_position_data(str(pos_path), ppm)
+    t = np.asarray(t, dtype=float).ravel()
+    v = np.asarray(speed2D(np.asarray(x).reshape(-1, 1), np.asarray(y).reshape(-1, 1), t.reshape(-1, 1)),
+                   dtype=float).ravel()
+    return t, v
+
+
+def speed_at_times(t, speed, times_s, max_gap_s=0.5):
+    """Speed interpolated at `times_s` (s); NaN where the nearest retained frame is > max_gap_s away."""
+    t = np.asarray(t, dtype=float); speed = np.asarray(speed, dtype=float)
+    q = np.atleast_1d(np.asarray(times_s, dtype=float))
+    out = np.interp(q, t, speed, left=np.nan, right=np.nan)
+    i = np.clip(np.searchsorted(t, q), 1, max(len(t) - 1, 1))
+    gap = np.minimum(np.abs(q - t[i - 1]), np.abs(t[np.minimum(i, len(t) - 1)] - q))
+    out[gap > max_gap_s] = np.nan
+    return out
+
+
+def uniform_speed(pos_path, ppm=None, fs=50.0, max_gap_s=0.5):
+    """(speed_trace, fs): speed resampled onto t = k/fs from 0 s, so trace[int(time*fs)] is the speed
+    at `time`. NaN across tracking gaps longer than max_gap_s."""
+    t, v = load_speed(pos_path, ppm)
+    grid = np.arange(0.0, t[-1] + 0.5 / fs, 1.0 / fs)
+    return speed_at_times(t, v, grid, max_gap_s), float(fs)
+
+
+__all__ = ["grab_position_data", "getpos", "speed2D", "load_speed", "speed_at_times", "uniform_speed"]
