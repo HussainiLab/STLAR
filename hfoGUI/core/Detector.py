@@ -616,6 +616,8 @@ def mni_detect_events(data, fs, baseline_window=10.0, threshold_percentile=99.0,
 def _local_mni_detect(data, fs, baseline_window=10.0, threshold_percentile=99.0, min_freq=80.0, max_freq=None):
     """
     Local fallback for MNI-like detection:
+    NOTE: baseline_window is accepted for API compatibility but NOT used; the threshold is a global
+    percentile of the 20-ms RMS over the whole recording (not the MNI baseline-detection method).
     - Optional bandpass with lower cutoff at min_freq
     - Compute windowed RMS (20 ms, 50% overlap)
     - Compute global RMS threshold at given percentile
@@ -978,22 +980,21 @@ def _vote_consensus(all_events_list, voting_strategy='majority', overlap_thresho
     # Sort by start time
     event_detectors.sort(key=lambda x: x[0])
     
-    # Group events by overlap
+    # Group events by overlap (against the LATEST stop in the group, not the last-added event's
+    # stop: an event nested inside a longer one used to split the group)
     consensus_events = []
     current_group = [event_detectors[0]]
-    
+    group_stop = event_detectors[0][1]
+
     for i in range(1, len(event_detectors)):
         start, stop, det_idx = event_detectors[i]
-        prev_stop = current_group[-1][1]
-        
-        # Check if overlapping with any in current group
-        if start <= prev_stop + overlap_threshold_ms:
+        if start <= group_stop + overlap_threshold_ms:
             current_group.append((start, stop, det_idx))
+            group_stop = max(group_stop, stop)
         else:
-            # Process current group and start new
-            if current_group:
-                consensus_events.append(current_group)
+            consensus_events.append(current_group)
             current_group = [(start, stop, det_idx)]
+            group_stop = stop
     
     # Process final group
     if current_group:
@@ -1088,17 +1089,26 @@ def consensus_detect_events(data, fs,
     # Run all three detectors
     try:
         hilbert_eois = hilbert_detect_events(data, fs, **hilbert_params)
-    except Exception:
+    except Exception as exc:
+        # a failed detector casts no votes; say so (majority would silently need the other two)
+        import warnings
+        warnings.warn(f"consensus: hilbert detector failed and casts no votes: {exc!r}")
         hilbert_eois = np.asarray([])
     
     try:
         ste_eois = ste_detect_events(data, fs, **ste_params)
-    except Exception:
+    except Exception as exc:
+        # a failed detector casts no votes; say so (majority would silently need the other two)
+        import warnings
+        warnings.warn(f"consensus: ste detector failed and casts no votes: {exc!r}")
         ste_eois = np.asarray([])
     
     try:
         mni_eois = mni_detect_events(data, fs, **mni_params)
-    except Exception:
+    except Exception as exc:
+        # a failed detector casts no votes; say so (majority would silently need the other two)
+        import warnings
+        warnings.warn(f"consensus: mni detector failed and casts no votes: {exc!r}")
         mni_eois = np.asarray([])
     
     # Merge overlaps within each detector result
