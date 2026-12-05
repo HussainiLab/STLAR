@@ -80,7 +80,7 @@ pip install -r requirements.txt
 - HFO detection (Hilbert, STE, MNI, Consensus, Deep Learning)
 - Scoring and event review workflow
 - Time-frequency analysis (Stockwell transform)
-- **Brain-region presets** — `--region LEC / Hippocampus / MEC` applies validated frequency bands, duration filters, and speed thresholds automatically
+- **Brain-region presets** — `--region LEC / Hippocampus / MEC` (`prepare-dl`) or `--preset LEC / Hippocampus / MEC` (`metrics-batch`, `filter-scores`) applies the preset's frequency bands, duration limits and speed threshold. Presets switch behaviour gating on; gated rates are divided by the time spent in the speed range
 
 ### Spatial Analysis
 - Arena heatmaps and trajectory-aware mapping
@@ -464,7 +464,7 @@ available at [bioRxiv 2024.03.14.584529](https://www.biorxiv.org/content/10.1101
 - EEG-only sessions load with safe theta-band defaults (4–12 Hz); a clear warning explains that HFO detection requires EGF
 
 **New features**
-- **Brain-region presets** — `--region LEC / Hippocampus / MEC` on `prepare-dl`, `metrics-batch`, and `filter-scores` applies validated parameters (frequency bands, duration filters, speed threshold) with one flag
+- **Brain-region presets** — `--region` on `prepare-dl`, `--preset` on `metrics-batch` and `filter-scores` (frequency bands, duration filters, speed threshold). For score files without a band label (e.g. Hilbert `_HIL.txt`), pass `--band fast_ripple` to apply the fast-ripple duration limits. Pass `--pos-file <dir>` to give each session its own `.pos`
 - **Intan RHD2000 support** — `.rhd` files are converted automatically to Axona EGF/EEG format
 - **ONNX and TorchScript export** — `export-dl` produces portable models for use outside Python
 - **Polar spatial mapping** — circular arenas now use 2-ring × 8-sector equal-area polar binning; chunk-size of 30 s recommended for open-field

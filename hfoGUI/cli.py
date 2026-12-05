@@ -1632,12 +1632,21 @@ def _apply_preset_and_gating(df, starts_ms, stops_ms, preset: dict, band_filters
         mask &= ~fast_mask | ((durations_ms >= fast_min) & (durations_ms <= fast_max))
         mask &= ~other_mask | ((durations_ms >= ripple_min) & (durations_ms <= ripple_max))
     else:
-        mask &= (durations_ms >= ripple_min) & (durations_ms <= ripple_max)
+        # No per-event band label (e.g. Hilbert _HIL.txt files): the whole file is one band. Use the
+        # band named in band_filters; previously every unlabelled file got the RIPPLE window, so
+        # fast ripples < ripple_min_ms were dropped even with --band fast_ripple.
+        wanted = [b.lower() for b in (band_filters or [])]
+        is_fast = bool(wanted) and all('fast' in b for b in wanted)
+        if dur_cfg and not wanted:
+            print("Warning: scores have no band label and no --band was given; applying RIPPLE duration "
+                  "limits (pass --band fast_ripple for fast-ripple files)")
+        lo, hi = (fast_min, fast_max) if is_fast else (ripple_min, ripple_max)
+        mask &= (durations_ms >= lo) & (durations_ms <= hi)
 
     # Optional band whitelist (string match on label/score column)
     if band_filters:
         if not label_col:
-            print("Warning: band filter requested but no label/score column found; skipping band filter")
+            pass  # no label column: band_filters selected the duration window above
         else:
             labels_lower = df[label_col].astype(str).str.lower()
             band_mask = False
@@ -1658,9 +1667,48 @@ def _apply_preset_and_gating(df, starts_ms, stops_ms, preset: dict, band_filters
             spd = pd.to_numeric(df[speed_col], errors='coerce')
             g_min = speed_min if speed_min is not None else preset.get('speed_threshold_min_cm_s', 0.0)
             g_max = speed_max if speed_max is not None else preset.get('speed_threshold_max_cm_s', 5.0)
+            n_unknown = int(spd.isna().sum())
+            if n_unknown:
+                print(f"Behaviour gating: {n_unknown} event(s) with unknown speed (tracking gap / no .pos "
+                      f"sample) are excluded")
             mask &= (spd >= g_min) & (spd <= g_max)
 
     return mask
+
+
+def _resolve_pos_file(args, session_name, n_sessions):
+    """The .pos file for ONE session. --pos-file may be a directory (<dir>/<session>.pos) or a file;
+    a single file is only used for the session whose name it matches when several sessions are
+    processed (applying one session's .pos to every file gave every session the same speeds).
+    Falls back to <--data>/<session>.pos."""
+    pf = getattr(args, 'pos_file', None)
+    if pf:
+        pf = Path(pf).expanduser()
+        if pf.is_dir():
+            cand = pf / f"{session_name}.pos"
+            return cand if cand.exists() else None
+        if n_sessions > 1 and pf.stem != session_name:
+            print(f"  Warning: --pos-file {pf.name} does not match session {session_name}; no speed for it "
+                  f"(pass a directory to --pos-file to process several sessions)")
+            return None
+        return pf
+    data = getattr(args, 'data', None)
+    if data:
+        cand = Path(data).expanduser() / f"{session_name}.pos"
+        return cand if cand.exists() else None
+    return None
+
+
+def _gated_minutes(pos_file, ppm, speed_min, speed_max):
+    """Minutes of the recording spent with speed in [speed_min, speed_max] (cm/s), or None."""
+    try:
+        from .core.animal_tracking import uniform_speed
+        trace, fs = uniform_speed(str(pos_file), ppm)
+        ok = np.isfinite(trace) & (trace >= speed_min) & (trace <= speed_max)
+        return float(ok.sum()) / fs / 60.0
+    except Exception as exc:
+        print(f"  Warning: could not compute time in speed range from {Path(pos_file).name}: {exc}")
+        return None
 
 
 def _compute_hfo_metrics(starts_ms, stops_ms, recording_duration_sec, verbose=False):
@@ -1755,8 +1803,8 @@ def run_metrics_batch(args: argparse.Namespace):
 
             # Compute speed if behavior gating is enabled and we have position data
             behavior_flag = args.behavior_gating or (preset.get('behavior_gating', False) if preset else False)
-            if behavior_flag and getattr(args, 'pos_file', None):
-                pos_file = Path(args.pos_file).expanduser()
+            pos_file = _resolve_pos_file(args, session_name, len(scores_files)) if behavior_flag else None
+            if behavior_flag and pos_file is not None:
                 if 'Speed(cm/s):' not in df.columns:  # Only compute if not already in file
                     speed_values = _compute_speed_at_events(
                         np.column_stack((starts, stops)),
@@ -1807,6 +1855,19 @@ def run_metrics_batch(args: argparse.Namespace):
             
             # Compute metrics
             metrics = _compute_hfo_metrics(starts_filtered, stops_filtered, duration_sec, verbose=args.verbose)
+            if behavior_flag and mask is not None:
+                # A behaviour-gated rate must be divided by the time spent in the speed range, not by
+                # the whole recording (rest events / total minutes mixes rate with time budget).
+                g_min = args.speed_min if args.speed_min is not None else (preset or {}).get('speed_threshold_min_cm_s', 0.0)
+                g_max = args.speed_max if args.speed_max is not None else (preset or {}).get('speed_threshold_max_cm_s', 5.0)
+                gated_min = _gated_minutes(pos_file, getattr(args, 'ppm', None), g_min, g_max) if pos_file else None
+                metrics['event_rate_per_min_total_time'] = metrics['event_rate_per_min']
+                metrics['speed_range_cm_s'] = f"{g_min}-{g_max}"
+                metrics['gated_duration_minutes'] = gated_min if gated_min is not None else ''
+                metrics['event_rate_per_min'] = (len(starts_filtered) / gated_min) if gated_min else ''
+                if not gated_min:
+                    print("  Warning: behaviour-gated rate not computed (no .pos for this session); "
+                          "see event_rate_per_min_total_time")
             
             # Save metrics
             suffix_bits = []
@@ -1861,8 +1922,13 @@ def run_filter_scores(args: argparse.Namespace):
         durations_ms = stops - starts
 
         # Compute speed if behavior gating is enabled and we have position data
-        if args.behavior_gating and getattr(args, 'pos_file', None):
-            pos_file = Path(args.pos_file).expanduser()
+        session_name = scores_path.stem.rsplit('_', 1)[0]
+        # a preset may switch behaviour gating on by itself (LEC/Hippocampus/MEC do): resolve it first
+        _presets = _load_region_presets(Path(args.preset_file) if args.preset_file else None) if (args.preset or args.preset_file) else {}
+        _pre = _presets.get(args.preset) if args.preset else None
+        gate_flag = args.behavior_gating or bool(_pre and _pre.get('behavior_gating', False))
+        pos_file = _resolve_pos_file(args, session_name, 1) if gate_flag else None
+        if gate_flag and pos_file is not None:
             if 'Speed(cm/s):' not in df.columns:  # Only compute if not already in file
                 speed_values = _compute_speed_at_events(
                     np.column_stack((starts, stops)),
