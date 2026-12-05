@@ -184,7 +184,8 @@ class HFOTransformer(nn.Module):
         self.pos_encoder = nn.Parameter(torch.randn(1, d_model, 1000) * 0.02)
         
         encoder_layer = nn.TransformerEncoderLayer(d_model=d_model, nhead=nhead, dim_feedforward=256, batch_first=True)
-        self.transformer_encoder = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
+        # enable_nested_tensor=False: the nested-tensor fast path made torch.jit.trace (export-dl) fail
+        self.transformer_encoder = nn.TransformerEncoder(encoder_layer, num_layers=num_layers, enable_nested_tensor=False)
         
         self.fc = nn.Linear(d_model, num_classes)
 
@@ -208,6 +209,7 @@ class Spectrogram2DCNN(nn.Module):
     def __init__(self, n_channels=1, num_classes=1):
         super().__init__()
         self.n_fft = 128
+        self.MIN_LEN = 3 * (self.n_fft // 4)     # 96 samples: 4 STFT frames at hop 32
         self.net = nn.Sequential(
             nn.Conv2d(1, 16, kernel_size=3, padding=1),
             nn.BatchNorm2d(16), nn.ReLU(), nn.MaxPool2d(2),
@@ -219,6 +221,12 @@ class Spectrogram2DCNN(nn.Module):
         self.fc = nn.Linear(64, num_classes)
 
     def forward(self, x):
+        # Inputs shorter than MIN_LEN crash: torch.stft reflect-pads n_fft//2 = 64 samples, and the two
+        # 2x2 max-pools need >= 4 STFT frames (hop 32 -> L >= 96). A 10-ms fast ripple at 4.8 kHz is
+        # 48 samples. Zero-pad ONLY those inputs (as training batch padding does); longer inputs are
+        # untouched, so traced and eager models agree for L >= MIN_LEN.
+        if x.shape[-1] < self.MIN_LEN:
+            x = nn.functional.pad(x, (0, self.MIN_LEN - x.shape[-1]))
         # x: (B, 1, L) -> STFT -> (B, F, T)
         # return_complex=True is default in newer torch, we need magnitude
         spec = torch.stft(x.squeeze(1), n_fft=self.n_fft, hop_length=self.n_fft//4, 

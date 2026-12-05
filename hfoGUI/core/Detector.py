@@ -732,6 +732,9 @@ def dl_detect_events(data, fs, model_path, threshold=0.5, batch_size=32, window_
     return eois
 
 
+DL_MIN_SEGMENT_SAMPLES = 96   # Spectrogram2DCNN.MIN_LEN; longer segments are never padded
+
+
 def dl_classify_segments(data, fs, segments_ms, model_path, threshold=0.5, batch_size=32, progress_callback=None):
     """
     Classify provided segments (EOIs) using a deep learning model if available.
@@ -771,7 +774,12 @@ def dl_classify_segments(data, fs, segments_ms, model_path, threshold=0.5, batch
     segs = []
     for s_i, e_i in idx:
         seg = x[s_i:e_i].astype(np.float32) if e_i > s_i else np.zeros(1, dtype=np.float32)
-        segs.append((seg - seg.mean()) / (seg.std() + 1e-8))
+        seg = (seg - seg.mean()) / (seg.std() + 1e-8)
+        if len(seg) < DL_MIN_SEGMENT_SAMPLES:
+            # zero-pad very short segments AFTER normalisation, as training batch padding does;
+            # Spectrogram2DCNN cannot take shorter inputs (STFT reflect pad + 2 max-pools)
+            seg = np.pad(seg, (0, DL_MIN_SEGMENT_SAMPLES - len(seg)))
+        segs.append(seg.astype(np.float32))
 
     if str(model_path).lower().endswith('.onnx'):
         import onnxruntime as ort

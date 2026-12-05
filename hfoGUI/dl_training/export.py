@@ -5,6 +5,24 @@ from pathlib import Path
 from .model import build_model
 
 
+def trace_and_verify(model, dummy, is_2d_input=False, lengths=(119, 576, 2400)):
+    """torch.jit.trace the model; if the tracer's own sanity check fails (HFOTransformer's
+    encoder fast path differs between tracing runs), retrace with check_trace=False and accept the
+    result only if it matches the eager model at several input lengths (raises otherwise)."""
+    import torch
+    with torch.no_grad():
+        try:
+            return torch.jit.trace(model, dummy)
+        except torch.jit.TracingCheckError:
+            ts = torch.jit.trace(model, dummy, check_trace=False)
+        for L in lengths:
+            x = torch.randn(2, 1, 64, L) if is_2d_input else torch.randn(2, 1, L)
+            x = x.to(dummy.device)
+            if not torch.allclose(ts(x), model(x), atol=1e-4):
+                raise RuntimeError(f"traced model differs from the eager model at length {L}")
+    return ts
+
+
 def parse_args():
     p = argparse.ArgumentParser(description="Export HFO model to TorchScript and ONNX")
     p.add_argument('--ckpt', required=True, help='Path to best.pt checkpoint')
@@ -47,7 +65,7 @@ def main():
         dummy = torch.randn(1, 1, ex_len, device=device)
 
     # TorchScript
-    ts = torch.jit.trace(model, dummy)
+    ts = trace_and_verify(model, dummy, is_2d_input)
     ts.save(args.ts)
     print(f"✓ Saved TorchScript to {args.ts}")
 
