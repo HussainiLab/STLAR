@@ -3563,61 +3563,26 @@ def hilbert_detect_events(raw_data, Fs, *, epoch, sd_num, min_duration, min_freq
             i += epoch_window + 1
             continue
 
-        window_EOIs = np.zeros((len(eoi_indices), 2))
-
-        rejected_eois = []
-
+        # Event boundaries: the last sample before / first sample after each supra-threshold run
+        # where the envelope is <= boundary_fraction * threshold, searched within 200 ms. The
+        # search runs on the WHOLE envelope (with this epoch's threshold): clipping it at the epoch
+        # edges used to reject both halves of an event that straddled an epoch boundary.
         peri_boundary_samples = int((200 / 1000) * Fs)
-
-        eoi_find_start_indices = np.asarray(
-            [np.arange(eoi[0] - peri_boundary_samples, eoi[0]) for eoi in eoi_indices], dtype=int
-        )
-        eoi_find_start_indices[eoi_find_start_indices < 0] = 0
-        eoi_find_start_time = window_t[eoi_find_start_indices]
-
-        row, col = np.where(window_data[eoi_find_start_indices] <= boundary_fraction * threshold)
-        # enforce integer dtype for index arrays
-        row = row.astype(int)
-        col = col.astype(int)
-
-        row_consec = np.asarray(find_same_consec(row), dtype=object)
-        # ensure consec_value used for indexing is integer array
-        eoi_starts = [col[np.asarray(consec_value, dtype=int)] for consec_value in row_consec]
-        valid_rows = np.unique(row).astype(int)
-
-        eoi_starts = [
-            eoi_find_start_time[row_index, np.amax(eoi_starts[np.where(valid_rows == row_index)[0][0]])]
-            for row_index in valid_rows
-        ]
-
-        window_EOIs[valid_rows, 0] = eoi_starts
-
-        rejected_eois.extend(np.setdiff1d(np.arange(len(eoi_indices)), np.unique(row)))
-
-        eoi_find_stop_indices = np.asarray(
-            [np.arange(eoi[-1] + 1, eoi[-1] + peri_boundary_samples + 1) for eoi in eoi_indices], dtype=int
-        )
-        eoi_find_stop_indices[eoi_find_stop_indices > len(window_t) - 1] = len(window_t) - 1
-
-        eoi_find_stop_time = window_t[eoi_find_stop_indices]
-
-        row, col = np.where(window_data[eoi_find_stop_indices] <= boundary_fraction * threshold)
-        # enforce integer dtype for index arrays
-        row = row.astype(int)
-        col = col.astype(int)
-        row_consec = np.asarray(find_same_consec(row), dtype=object)
-        # ensure consec_value used for indexing is integer array
-        eoi_stops = [col[np.asarray(consec_value, dtype=int)] for consec_value in row_consec]
-        valid_rows = np.unique(row).astype(int)
-
-        eoi_stops = [
-            eoi_find_stop_time[row_index, np.amin(eoi_stops[np.where(valid_rows == row_index)[0][0]])]
-            for row_index in valid_rows
-        ]
-
-        window_EOIs[np.unique(row).astype(int), 1] = eoi_stops
-
-        rejected_eois.extend(np.setdiff1d(np.arange(len(eoi_indices)), np.unique(row)))
+        low_level = boundary_fraction * threshold
+        n_total = len(hilbert_envelope)
+        window_EOIs = np.zeros((len(eoi_indices), 2))
+        rejected_eois = []
+        for k_eoi, eoi in enumerate(eoi_indices):
+            g0, g1 = i + int(eoi[0]), i + int(eoi[-1])
+            lo = max(0, g0 - peri_boundary_samples)
+            below = np.where(hilbert_envelope[lo:g0] <= low_level)[0]
+            hi = min(n_total, g1 + 1 + peri_boundary_samples)
+            after = np.where(hilbert_envelope[g1 + 1:hi] <= low_level)[0]
+            if below.size == 0 or after.size == 0:
+                rejected_eois.append(k_eoi)
+                continue
+            window_EOIs[k_eoi, 0] = t[lo + below[-1]]
+            window_EOIs[k_eoi, 1] = t[g1 + 1 + after[0]]
 
         if rejected_eois != []:
             window_EOIs = np.delete(window_EOIs, rejected_eois, axis=0)
@@ -3694,7 +3659,8 @@ def hilbert_detect_events(raw_data, Fs, *, epoch, sd_num, min_duration, min_freq
         if len(EOIs) != 0:
 
             if window_EOIs[0, 0] - EOIs[-1, 1] < 10:
-                EOIs[-1, 1] = window_EOIs[0, 0]
+                # merge an event split by the epoch boundary: extend to the END of the next part
+                EOIs[-1, 1] = window_EOIs[0, 1]
                 window_EOIs = window_EOIs[1:, :]
 
                 eoi_data = rectified_signal[int(Fs * EOIs[-1, 0] / 1000):int(Fs * EOIs[-1, 1] / 1000) + 1]

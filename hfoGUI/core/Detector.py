@@ -414,12 +414,28 @@ def _convert_pyhfo_results_to_eois(hfos, Fs):
     return np.asarray([])
 
 
+def _band_filter(data, fs, min_freq, max_freq):
+    """4th-order Butterworth zero-phase band-pass [min_freq, max_freq] (high-pass to Nyquist if
+    max_freq is None). Returns float array; unfiltered input if the band is invalid."""
+    x = np.asarray(data, dtype=np.float64)
+    nyq = 0.5 * float(fs)
+    low = max(float(min_freq) / nyq if min_freq else 1e-6, 1e-6)
+    high = min(float(max_freq) / nyq if max_freq else 0.999999, 0.999999)
+    if fs > 0 and low < high:
+        try:
+            return sosfiltfilt(butter(4, [low, high], btype='band', output='sos'), x)
+        except Exception:
+            pass
+    return x
+
+
 def _validate_peaks(data, fs, events_ms, required_peaks=4, peak_threshold_sd=5.0):
     """
     Validate that events contain minimum required peaks above threshold.
     
     Args:
-        data: raw signal array
+        data: the BAND-FILTERED signal the events were detected in (validating on the raw broadband
+              signal rejects nearly every ripple / fast ripple: low-frequency LFP dominates its SD)
         fs: sampling frequency
         events_ms: Nx2 array of [start_ms, end_ms]
         required_peaks: minimum number of peaks required (default 4)
@@ -564,10 +580,11 @@ def ste_detect_events(data, fs, threshold=3.0, window_size=0.01, overlap=0.5, mi
     Returns Nx2 [start_ms, end_ms] array.
     """
     events = _local_ste_rms_detect(data, fs, threshold, window_size, overlap, min_freq, max_freq)
-    
-    # Apply peak validation (minimum 4 peaks above 5 SD)
+
+    # Peak validation (minimum 4 peaks above 5 SD) on the same band-filtered signal
     if len(events) > 0:
-        events = _validate_peaks(data, fs, events, required_peaks, peak_threshold_sd)
+        filtered = _band_filter(data, fs, min_freq, max_freq)
+        events = _validate_peaks(filtered, fs, events, required_peaks, peak_threshold_sd)
     
     return events
 
@@ -587,10 +604,11 @@ def mni_detect_events(data, fs, baseline_window=10.0, threshold_percentile=99.0,
     Returns Nx2 [start_ms, end_ms] array.
     """
     events = _local_mni_detect(data, fs, baseline_window, threshold_percentile, min_freq, kwargs.get('max_freq'))
-    
-    # Apply peak validation (minimum 4 peaks above 5 SD)
+
+    # Peak validation (minimum 4 peaks above 5 SD) on the same band-filtered signal
     if len(events) > 0:
-        events = _validate_peaks(data, fs, events, required_peaks, peak_threshold_sd)
+        filtered = _band_filter(data, fs, min_freq, kwargs.get('max_freq'))
+        events = _validate_peaks(filtered, fs, events, required_peaks, peak_threshold_sd)
     
     return events
 
