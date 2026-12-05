@@ -480,6 +480,17 @@ def arena_config(posx, posy, ppm, center, flip_y=True):
     return posx, posy
 
 
+def _axona_lfp_kind(fname):
+    """'eeg' or 'egf' from the file EXTENSION (.eeg, .eeg2, .egf, .egf3 ...). Never from the full path:
+    a folder name containing 'eeg' made .egf files load as 8-bit .eeg data (silently wrong)."""
+    ext = os.path.splitext(str(fname))[1].lower()
+    if ext.startswith('.egf'):
+        return 'egf'
+    if ext.startswith('.eeg'):
+        return 'eeg'
+    raise ValueError('Not an Axona .eeg/.egf file: %s' % fname)
+
+
 def ReadEEG(eeg_fname):
     r"""input:
     eeg_filename: the fullpath to the eeg file that is desired to be read.
@@ -488,15 +499,8 @@ def ReadEEG(eeg_fname):
     Output:
     The EEG waveform, and the sampling frequency"""
 
+    is_eeg = _axona_lfp_kind(eeg_fname) == 'eeg'
     with open(eeg_fname, 'rb') as f:
-
-        is_eeg = False
-        if 'eeg' in eeg_fname:
-            is_eeg = True
-            # Fs = 250
-        # else:
-        #    Fs = 4.8e3
-
         with contextlib.closing(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)) as m:
             # find the data_start
             start_index = int(m.find(b'data_start') + len('data_start'))  # start of the data
@@ -506,12 +510,14 @@ def ReadEEG(eeg_fname):
             sample_rate_end = m[sample_rate_start:].find(b'\r\n')
             Fs = float(m[sample_rate_start:sample_rate_start + sample_rate_end].decode('utf-8').split(' ')[1])
 
-            m = m[start_index:stop_index]
+            m = m[start_index:] if stop_index == -1 else m[start_index:stop_index]
 
             if is_eeg:
-                EEG = np.fromstring(m, dtype='>b')
+                EEG = np.frombuffer(m, dtype='>b').copy()
             else:
-                EEG = np.fromstring(m, dtype='<h')
+                if len(m) % 2:
+                    m = m[:-1]
+                EEG = np.frombuffer(m, dtype='<h').copy()
 
             return EEG, int(Fs)
 
@@ -717,7 +723,7 @@ def importspikes(filename):
     with open(filename, 'rb') as f:
         for line in f:
             if 'data_start' in str(line):
-                spike_data = np.fromstring((line + f.read())[len('data_start'):-len('\r\ndata_end\r\n')], dtype='uint8')
+                spike_data = np.frombuffer((line + f.read())[len('data_start'):-len('\r\ndata_end\r\n')], dtype='uint8')
                 break
             elif 'num_spikes' in str(line):
                 num_spikes = int(line.decode(encoding='UTF-8').split(" ")[1])

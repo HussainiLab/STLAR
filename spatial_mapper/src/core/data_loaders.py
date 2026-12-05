@@ -13,7 +13,7 @@ import contextlib
 import datetime
 
 from .processors import filtering as filt
-from .processors.Tint_Matlab import getpos, centerBox, remBadTrack, find_tetrodes, bits2uV
+from .processors.Tint_Matlab import getpos, centerBox, remBadTrack, find_tetrodes, bits2uV, _axona_lfp_kind
 
 # ============================================================================== # 
 
@@ -151,7 +151,7 @@ def grab_lfp(filename, notch=60):
     """
 
     with open(filename, 'rb') as f:
-        is_eeg = 'eeg' in filename
+        is_eeg = _axona_lfp_kind(filename) == 'eeg'   # extension, not full path
         with contextlib.closing(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)) as m:
             start_index = int(m.find(b'data_start') + len('data_start'))  # start of the data
             stop_index = int(m.find(b'\r\ndata_end'))  # end of the data
