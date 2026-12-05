@@ -867,8 +867,10 @@ def _process_single_session(eoi_path, egf_path, output_dir, args, region_preset)
             set_path = Path(args.set_file).expanduser()
             if set_path.exists():
                 try:
-                    conversion_factor = bits2uV(str(set_path))
-                    signal = signal * conversion_factor
+                    # bits2uV(data, data_path, set_path); it used to be called with the .set path only,
+                    # which always raised, so segments (and min_hfo_amplitude_uv) stayed in raw bits
+                    signal, conversion_factor = bits2uV(signal, str(egf_path), str(set_path))
+                    signal = np.asarray(signal, dtype=np.float32)
                     if args.verbose:
                         print(f"Applied bits-to-uV conversion: factor={conversion_factor}")
                 except Exception as e:

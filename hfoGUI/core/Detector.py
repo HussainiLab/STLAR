@@ -31,7 +31,8 @@ class ParamDL:
 
 
 class _LocalDLDetector:
-    """Lightweight DL detector wrapper with TorchScript fallback and RMS backup."""
+    """Sliding-window DL detector (TorchScript or train-dl checkpoint). Raises if the model cannot
+    be loaded; there is no RMS fallback (its output used to be saved as DL results)."""
 
     def __init__(self, params: ParamDL, progress_callback=None):
         self.params = params
@@ -79,62 +80,19 @@ class _LocalDLDetector:
                 print(f"Progress callback error: {e}", flush=True)
 
     def _load_model(self):
-        path = Path(self.params.model_path)
-        if not path.exists():
-            self._progress(f"[DL Detection] Model file not found: {path}")
-            self.model = None
-            return
-        
-        file_size = path.stat().st_size / (1024*1024)
-        self._progress(f"[DL Detection] Loading model ({file_size:.1f} MB)...")
-        
-        try:
-            import torch
-            torch.set_grad_enabled(False)
-            # Try TorchScript first
-            self._progress("[DL Detection] Attempting torch.jit.load...")
-            try:
-                self.model = torch.jit.load(str(path), map_location=self.device)
-                self._progress("[DL Detection] Successfully loaded as TorchScript")
-            except Exception as e:
-                # Fallback to regular torch.load (state_dict or full model)
-                self._progress(f"[DL Detection] TorchScript failed ({type(e).__name__}), trying torch.load...")
-                try:
-                    obj = torch.load(str(path), map_location=self.device, weights_only=True)
-                    if hasattr(obj, 'state_dict'):
-                        # Attempt to rebuild simple model if state_dict
-                        self._progress("[DL Detection] Loading state_dict...")
-                        try:
-                            from dl_training.model import build_model
-                        except ImportError:
-                            from ..dl_training.model import build_model
-                        mdl = build_model()
-                        mdl.load_state_dict(obj['model_state'] if isinstance(obj, dict) and 'model_state' in obj else obj)
-                        self.model = mdl
-                        self._progress("[DL Detection] Model reconstructed from state_dict")
-                    else:
-                        self.model = obj
-                        self._progress("[DL Detection] Model loaded with torch.load")
-                except Exception as e2:
-                    self._progress(f"[DL Detection] torch.load failed ({type(e2).__name__})")
-                    self.model = None
-            if self.model is not None:
-                # Move model to the appropriate device
-                self.model = self.model.to(self.device)
-                self.model.eval()
-                self._progress(f"[DL Detection] Model ready for inference on {self.device.upper()}")
-        except Exception as e:
-            self._progress(f"[DL Detection] Unexpected error: {type(e).__name__}")
-            self.model = None
+        self._progress(f"[DL Detection] Loading model {Path(self.params.model_path).name} ...")
+        import torch
+        torch.set_grad_enabled(False)
+        self.model, model_type = load_dl_model(self.params.model_path, self.device)
+        if model_type == 6 and not self.params.use_cwt:
+            raise RuntimeError("model_type 6 (HFO_2D_CNN) needs CWT input: run with --use-cwt")
+        self._progress(f"[DL Detection] Model ready for inference on {str(self.device).upper()}")
 
     def detect(self, signal, ch_name='chn1', collect_probs=False):
         prob_values = []
 
-        # If no model, fall back to RMS detector
         if self.model is None:
-            events_ms = _local_ste_rms_detect(signal, self.params.sample_freq)
-            events_sec = [{'start': s/1000.0, 'end': e/1000.0} for s, e in events_ms]
-            return (events_sec, prob_values) if collect_probs else events_sec
+            raise RuntimeError("DL model is not loaded")
 
         import torch
         x = np.asarray(signal, dtype=np.float32)
@@ -332,6 +290,54 @@ class _LocalDLDetector:
         events_sec = [{'start': s/fs, 'end': e/fs} for s, e in merged]
         
         return (events_sec, prob_values) if collect_probs else events_sec
+
+
+def load_dl_model(model_path, device='cpu'):
+    """
+    Load an HFO classifier for inference and return (model, model_type or None).
+
+    Accepts a TorchScript file (export-dl / torch.jit.trace) or a train-dl checkpoint
+    ({'model_state', 'model_type'}), which is rebuilt with build_model(model_type).
+    Raises RuntimeError if the model cannot be loaded - there is NO silent fallback: before 2026-12
+    a checkpoint .pt (or any load failure) quietly switched to an energy/RMS heuristic whose output
+    was saved as DL results.
+    """
+    import torch
+    path = Path(str(model_path))
+    if not path.exists():
+        raise RuntimeError(f"DL model file not found: {path}")
+    errors = []
+    try:
+        mdl = torch.jit.load(str(path), map_location=device)
+        mdl.eval()
+        return mdl, None
+    except Exception as exc:
+        errors.append(f"torch.jit.load: {type(exc).__name__}: {exc}")
+    try:
+        obj = torch.load(str(path), map_location=device, weights_only=True)
+    except Exception as exc:
+        errors.append(f"torch.load: {type(exc).__name__}: {exc}")
+        raise RuntimeError(f"Could not load DL model {path.name}: " + " | ".join(errors))
+    if isinstance(obj, dict) and 'model_state' in obj:
+        try:
+            from ..dl_training.model import build_model
+        except ImportError:
+            from dl_training.model import build_model
+        model_type = int(obj.get('model_type', 2))
+        mdl = build_model(model_type)
+        mdl.load_state_dict(obj['model_state'])
+        mdl.to(device).eval()
+        return mdl, model_type
+    raise RuntimeError(f"{path.name} is neither TorchScript nor a train-dl checkpoint "
+                       f"(got {type(obj).__name__}); export it with export-dl")
+
+
+def _probabilities(logits):
+    """(N,) positive-class probabilities from (N,), (N,1) or (N,2) logits."""
+    y = np.asarray(logits, dtype=np.float64)
+    if y.ndim == 2 and y.shape[1] == 2:
+        return 1.0 / (1.0 + np.exp(-(y[:, 1] - y[:, 0])))
+    return 1.0 / (1.0 + np.exp(-y.reshape(-1)))
 
 
 def set_DL_detector(params: ParamDL, progress_callback=None):
@@ -755,152 +761,43 @@ def dl_classify_segments(data, fs, segments_ms, model_path, threshold=0.5, batch
     if segments_ms.size == 0:
         return np.asarray([]), []
 
-    # Verify model file exists and is valid
-    if not model_path:
-        _progress("ERROR: Model path is empty")
-        _progress("WARNING: Using energy-based fallback instead of DL model")
-        model_path = None
-    elif not os.path.exists(model_path):
-        _progress(f"ERROR: Model file not found: {model_path}")
-        _progress("WARNING: Using energy-based fallback instead of DL model")
-        model_path = None
-    else:
-        file_size = os.path.getsize(model_path)
-        _progress(f"[DL] Model file size: {file_size / (1024*1024):.1f} MB")
-    
-    # Extract segments
+    # Extract segments and z-score EACH ONE on its own samples, as the training dataset does
+    # (dl_training.data.SegmentDataset). Before 2026-12 every segment was zero-padded to the longest segment
+    # in the call and z-scored INCLUDING the padding, so a segment's input (and probability)
+    # depended on the other segments; failures fell back silently to an energy heuristic.
     x = np.asarray(data, dtype=np.float32)
-    idx = (np.column_stack([segments_ms[:, 0], segments_ms[:, 1]]) * float(fs) / 1000.0).astype(int)
-    idx[:, 0] = np.clip(idx[:, 0], 0, len(x))
-    idx[:, 1] = np.clip(idx[:, 1], 0, len(x))
+    idx = np.round(segments_ms * float(fs) / 1000.0).astype(int)
+    idx = np.clip(idx, 0, len(x))
     segs = []
-    for s, e in idx:
-        if e <= s:
-            segs.append(np.zeros(1, dtype=np.float32))
-        else:
-            segs.append(x[s:e].copy())
+    for s_i, e_i in idx:
+        seg = x[s_i:e_i].astype(np.float32) if e_i > s_i else np.zeros(1, dtype=np.float32)
+        segs.append((seg - seg.mean()) / (seg.std() + 1e-8))
 
-    # If model file not available, use energy-based fallback
-    if not model_path:
-        _progress("[DL] Using energy-based fallback (no model available)")
-        energies = np.asarray([float(np.mean(s*s)) for s in segs], dtype=float)
-        if energies.size == 0:
-            return np.asarray([]), []
-        low = np.percentile(energies, 5.0)
-        high = np.percentile(energies, 95.0)
-        denom = max(high - low, 1e-8)
-        probs = np.clip((energies - low) / denom, 0.0, 1.0)
-        labels = ['positive' if float(p) >= float(threshold) else 'negative' for p in probs]
-        return np.asarray(probs, dtype=float), labels
-
-    # Try PyTorch model first
-    probs = None
-    try:
-        _progress("[DL] Step 1/5: Importing PyTorch...")
+    if str(model_path).lower().endswith('.onnx'):
+        import onnxruntime as ort
+        sess = ort.InferenceSession(str(model_path), providers=['CPUExecutionProvider'])
+        inp = sess.get_inputs()[0].name
+        run = lambda arr: sess.run(None, {inp: arr})[0]
+    else:
         import torch
-        _progress(f"[DL] PyTorch version: {torch.__version__}")
         torch.set_grad_enabled(False)
-        
-        _progress(f"[DL] Step 2/5: Checking model file...")
-        _progress(f"[DL] Model path: {model_path}")
-        
-        # Load model - this is where it likely hangs
-        _progress(f"[DL] Step 3/5: Loading model (this may take 10-60 seconds)...")
-        mdl = None
-        
-        # Try TorchScript first
-        try:
-            _progress(f"[DL] Attempting torch.jit.load...")
-            mdl = torch.jit.load(model_path, map_location='cpu')
-            _progress(f"[DL] Successfully loaded as TorchScript")
-        except Exception as e:
-            _progress(f"[DL] TorchScript load failed: {type(e).__name__}")
-            # Try regular torch.load
-            try:
-                _progress(f"[DL] Attempting torch.load...")
-                mdl = torch.load(model_path, map_location='cpu', weights_only=True)
-                _progress(f"[DL] Successfully loaded with torch.load")
-            except Exception as e2:
-                _progress(f"[DL] torch.load failed: {type(e2).__name__}")
-                mdl = None
-        
-        if mdl is not None:
-            _progress(f"[DL] Step 4/5: Preparing {len(segs)} segments for inference...")
-            mdl.eval()
-            # Prepare batch: pad to max length, add channel dim
-            max_len = max(int(s.size) for s in segs)
-            padded = []
-            for s in segs:
-                if s.size < max_len:
-                    pad = np.zeros(max_len - s.size, dtype=np.float32)
-                    s = np.concatenate([s, pad])
-                padded.append(s)
-            arr = np.stack(padded, axis=0)
-            # Normalize per segment
-            mu = arr.mean(axis=1, keepdims=True)
-            sd = arr.std(axis=1, keepdims=True) + 1e-8
-            arr = (arr - mu) / sd
-            tens = torch.from_numpy(arr).unsqueeze(1)  # (N, 1, L)
+        _progress(f"[DL] Loading model {os.path.basename(str(model_path))}")
+        mdl, model_type = load_dl_model(model_path, 'cpu')
+        if model_type == 6:
+            raise RuntimeError("model_type 6 (HFO_2D_CNN) needs CWT scalograms, not raw segments")
+        run = lambda arr: mdl(torch.from_numpy(arr)).detach().cpu().numpy()
 
-            _progress(f"[DL] Step 5/5: Running inference on {len(segs)} segments...")
-            out = []
-            for i in range(0, tens.size(0), int(batch_size)):
-                batch = tens[i:i+int(batch_size)]
-                y = mdl(batch)
-                # Support (N,1) or (N,2) outputs
-                y = y.detach().cpu().numpy()
-                if y.ndim == 2 and y.shape[1] == 2:
-                    p = 1.0 / (1.0 + np.exp(-(y[:, 1] - y[:, 0])))
-                else:
-                    p = 1.0 / (1.0 + np.exp(-y.squeeze()))
-                out.append(p)
-            probs = np.concatenate(out, axis=0)
-            _progress(f"[DL] Inference complete! Classified {len(probs)} segments")
-        else:
-            _progress("[DL] Model unavailable, using energy-based fallback")
-    except ImportError:
-        _progress("[DL] PyTorch not installed, using energy-based fallback")
-        probs = None
-    except Exception as e:
-        _progress(f"[DL] Unexpected error: {type(e).__name__}: {str(e)[:100]}")
-        probs = None
-
-    # Try ONNX Runtime if PyTorch unavailable
-    if probs is None:
-        try:
-            import onnxruntime as ort
-            max_len = max(int(s.size) for s in segs)
-            padded = []
-            for s in segs:
-                if s.size < max_len:
-                    pad = np.zeros(max_len - s.size, dtype=np.float32)
-                    s = np.concatenate([s, pad])
-                padded.append(s)
-            arr = np.stack(padded, axis=0)
-            mu = arr.mean(axis=1, keepdims=True)
-            sd = arr.std(axis=1, keepdims=True) + 1e-8
-            arr = (arr - mu) / sd
-            arr = np.expand_dims(arr, 1)  # (N,1,L)
-            sess = ort.InferenceSession(model_path, providers=['CPUExecutionProvider'])
-            inp_name = sess.get_inputs()[0].name
-            y = sess.run(None, {inp_name: arr})[0]
-            if y.ndim == 2 and y.shape[1] == 2:
-                probs = 1.0 / (1.0 + np.exp(-(y[:, 1] - y[:, 0])))
-            else:
-                probs = 1.0 / (1.0 + np.exp(-y.squeeze()))
-        except Exception:
-            probs = None
-
-    # Final fallback: simple energy-based probability proxy
-    if probs is None:
-        energies = np.asarray([float(np.mean(s*s)) for s in segs], dtype=float)
-        if energies.size == 0:
-            return np.asarray([]), []
-        # Map to [0,1] by percentile
-        low = np.percentile(energies, 5.0)
-        high = np.percentile(energies, 95.0)
-        denom = max(high - low, 1e-8)
-        probs = np.clip((energies - low) / denom, 0.0, 1.0)
+    # Batch segments of equal length together, so no padding enters any segment's input
+    probs = np.empty(len(segs), dtype=float)
+    by_len = {}
+    for k, seg in enumerate(segs):
+        by_len.setdefault(len(seg), []).append(k)
+    _progress(f"[DL] Classifying {len(segs)} segments ({len(by_len)} distinct lengths)")
+    for L, ks in by_len.items():
+        for i in range(0, len(ks), int(batch_size)):
+            chunk = ks[i:i + int(batch_size)]
+            arr = np.stack([segs[k] for k in chunk])[:, None, :].astype(np.float32)
+            probs[chunk] = _probabilities(run(arr))
 
     labels = ['positive' if float(p) >= float(threshold) else 'negative' for p in probs]
     return np.asarray(probs, dtype=float), labels
