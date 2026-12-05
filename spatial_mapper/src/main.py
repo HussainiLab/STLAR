@@ -1051,7 +1051,7 @@ class BinnedAnalysisWindow(QDialog):
                     
                     # Percent per chunk
                     with np.errstate(divide='ignore', invalid='ignore'):
-                        pct_data = np.where(total_power > 0, (data / total_power) * 100.0, 0.0)
+                        pct_data = np.where(total_power > 0, (data / total_power) * 100.0, np.nan)
                     percent_per_chunk[band] = prepare_matrix(pct_data)
                 
                 # Dominant band counts

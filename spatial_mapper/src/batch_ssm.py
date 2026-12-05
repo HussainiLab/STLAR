@@ -1034,7 +1034,7 @@ def process_single_file(electrophys_file, pos_file, output_dir, ppm, chunk_size,
                             ax = ax_flat[idx]
                             band_power = binned_data['bin_power_timeseries'][band][:, :, chunk_idx]
                             with np.errstate(divide='ignore', invalid='ignore'):
-                                pct = np.where(total > 0, (band_power / total) * 100.0, 0.0)
+                                pct = np.where(total > 0, (band_power / total) * 100.0, np.nan)
                             im = ax.pcolormesh(T, R, pct, cmap=BATCH_CMAP_PERCENT, shading='flat', vmin=0, vmax=100)
                             ax.set_title(band)
                             ax.set_yticklabels([])
@@ -1167,8 +1167,15 @@ def process_single_file(electrophys_file, pos_file, output_dir, ppm, chunk_size,
                     total_power = np.sum(all_bands_power, axis=0) # (2, 8, n_chunks)
                     for band in bands:
                         with np.errstate(divide='ignore', invalid='ignore'):
-                            pct_data = np.where(total_power > 0, (binned_data['bin_power_timeseries'][band] / total_power) * 100.0, 0.0)
+                            pct_data = np.where(total_power > 0, (binned_data['bin_power_timeseries'][band] / total_power) * 100.0, np.nan)
                         percent_per_chunk[band] = prepare_matrix(pct_data)
+
+                    # Whole-recording mean power per bin (position-resolved; NaN = no data in bin)
+                    overall_rows = None
+                    if 'bin_mean_power' in binned_data:
+                        overall_rows = [[band] + [float(v) for v in np.asarray(binned_data['bin_mean_power'][band]).reshape(-1)]
+                                        for band in bands]
+                        overall_rows.append(['Segments'] + [float(v) for v in np.asarray(binned_data['bin_segment_count']).reshape(-1)])
 
                     # 3. EOIs (per chunk)
                     eoi_export_matrix = None
@@ -1255,6 +1262,15 @@ def process_single_file(electrophys_file, pos_file, output_dir, ppm, chunk_size,
                             
                         save_single_sheet(dom_export_matrix, f"{output_prefix}_dominant_band_per_chunk.xlsx", "Dominant Band", is_string=True)
 
+                        if overall_rows is not None:
+                            wb_all = openpyxl.Workbook()
+                            ws_all = wb_all.active
+                            ws_all.title = 'Mean Power (recording)'
+                            ws_all.append(["Band"] + bin_headers[1:])
+                            for row in overall_rows:
+                                ws_all.append(row)
+                            wb_all.save(f"{output_prefix}_mean_power_overall.xlsx")
+
                         print(f"  ✓ Excel files exported to: {output_folder}")
                         
                     except ImportError:
@@ -1268,6 +1284,12 @@ def process_single_file(electrophys_file, pos_file, output_dir, ppm, chunk_size,
                             np.savetxt(f"{output_prefix}_percent_occupancy.csv", occupancy_export_matrix, delimiter=',')
                         # Dominant band CSV might be tricky with strings if using np.savetxt with default fmt
                         np.savetxt(f"{output_prefix}_dominant_band.csv", dom_export_matrix, delimiter=',', fmt='%s')
+                        if overall_rows is not None:
+                            import csv as _csv
+                            with open(f"{output_prefix}_mean_power_overall.csv", 'w', newline='') as fh:
+                                w = _csv.writer(fh)
+                                w.writerow(["Band"] + [f"Inner_S{i+1}" for i in range(8)] + [f"Outer_S{i+1}" for i in range(8)])
+                                w.writerows(overall_rows)
                         print(f"  ✓ CSVs exported to: {output_folder}")
 
             else:

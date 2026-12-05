@@ -17,6 +17,8 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from core.processors.spectral_functions import (
+    FREQ_RANGES,
+    segment_band_powers,
     compute_binned_freq_analysis,
     export_binned_analysis_to_csv,
     visualize_binned_analysis,
@@ -42,16 +44,10 @@ def process_with_binned_analysis(
     print("COMPUTING 4x4 BINNED FREQUENCY ANALYSIS")
     print("=" * 60)
 
+    # Band power in 1-s segments, attributed to the animal's position (see segment_band_powers)
+    seg_t, seg_pows = segment_band_powers(np.concatenate(chunks), fs, FREQ_RANGES)
     binned_data = compute_binned_freq_analysis(
-        pos_x,
-        pos_y,
-        pos_t,
-        fs=fs,
-        chunks=chunks,
-        chunk_size=chunk_size,
-        chunk_pows_perBand=chunk_pows_perBand,
-        scaling_factor_perBand=scaling_factor_perBand,
-        window_type=window_type,
+        pos_x, pos_y, pos_t, len(chunks), chunk_size, seg_t, seg_pows,
     )
 
     base_name = os.path.splitext(os.path.basename(electrophys_file))[0]

@@ -85,9 +85,10 @@ pip install -r requirements.txt
 ### Spatial Analysis
 - Arena heatmaps and trajectory-aware mapping
 - PSD across positions and chunks
-- **Polar binning for circular arenas** — 2-ring × 8-sector occupancy-normalised maps
+- **Polar binning for circular arenas** — 2-ring × 8-sector equal-area bins; 4×4 bins for rectangular arenas
+- **Position-resolved bin power** — band power is estimated in 1-s segments (50% overlap) and attributed to the bin occupied at each segment's centre; a bin's value is the mean power recorded there (bins without data are empty, not 0). A whole-recording table (`*_mean_power_overall`) is exported alongside the per-chunk tables.
 - **Chunk-size optimisation** — 30 s recommended for open-field; 1 s for near-continuous instantaneous frequency mapping
-- **Speed gating** — `--speed-min` and `--speed-max` allow filtering by movement speed (e.g., rest <5 cm/s, active ≥5 cm/s)
+- **Speed gating** — `--speed-min` and `--speed-max` gate the LFP as well as the positions (e.g., rest <5 cm/s, active ≥5 cm/s): only 1-s segments in which every position sample is inside the range contribute, and bin geometry is always taken from the full trajectory
 - Optional binned exports for downstream analysis
 
 ### Deep Learning
@@ -470,6 +471,9 @@ available at [bioRxiv 2024.03.14.584529](https://www.biorxiv.org/content/10.1101
 - **Test suite** — `python -m pytest tests/` runs a self-contained suite covering the wavelet transform, all model architectures, manifest splitting, the CLI, and consensus detection
 
 **Bug fixes**
+- **Spatial mapper: binned power was not position-resolved (fixed 2026-12)** — each chunk's whole-chunk power was copied onto every bin visited during the chunk and 0 was written into unvisited bins, so visited bins within a chunk always had identical values and chunk-averaged maps reflected visit frequency. Bins are now filled from 1-s segments at the animal's position, and unvisited bins are empty.
+- **Spatial mapper: the speed filter did not gate the LFP (fixed 2026-12)** — `--speed-min/--speed-max` removed position samples only, so rest and active runs analysed the same LFP, and the arena centre was recomputed from the filtered positions. Gated runs now use only LFP recorded inside the speed range; with the default 0–100 cm/s range the per-chunk time series is unchanged.
+- **Spatial mapper: `.egf` aliasing (fixed 2026-12)** — the 4.8→1.2 kHz downsampling low-passed at 1200 Hz instead of below the new 600 Hz Nyquist, so 600–1200 Hz activity aliased into 0–600 Hz (700–950 Hz into the 250–500 Hz Fast Ripple band). Downsampling now uses `scipy.signal.resample_poly`. **`batch-ssm` power values for `.egf` input (mainly High Gamma, Ripple and Fast Ripple) differ from earlier versions; regenerate them.** HFO detection is unaffected (it reads the full-rate signal).
 - **CWT restored under modern SciPy** — SciPy 1.15 removed `signal.cwt` and `signal.morlet2`, which broke scalogram generation on the pinned scipy 1.16.3. Both are now reimplemented in `hfoGUI/dl_training/cwt_utils.py` and produce numerically identical output to the originals.
 - **Model type 6 (HFO_2D_CNN) is usable again** — a guard previously rejected `--model-type 6` on scipy ≥ 1.12 and advised using type 5 instead. That was incorrect: `signal.cwt` was *deprecated* in 1.12 but not *removed* until 1.15, so the guard also blocked versions where it still worked. With the CWT now vendored, type 6 has no SciPy dependency and the guard has been removed.
 - **`requires-python` corrected to `>=3.11`** — it previously declared `>=3.8`, which permitted installs that could not satisfy the pinned scipy and numpy versions.

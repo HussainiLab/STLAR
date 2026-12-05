@@ -115,6 +115,109 @@ def get_output_filename(filename: str) -> str:
 
 # =========================================================================== #
 
+EGF_RECORDED_FS = 4800   # Axona .egf sampling rate (Hz)
+EGF_ANALYSIS_FS = 1200   # rate the spatial mapper analyses .egf data at (Hz)
+
+
+def downsample_egf(data, recorded_fs=EGF_RECORDED_FS, target_fs=EGF_ANALYSIS_FS):
+
+    """
+        Anti-alias and decimate an .egf trace from recorded_fs to target_fs.
+
+        Uses scipy.signal.resample_poly (linear-phase Kaiser-windowed FIR, cutoff at the NEW
+        Nyquist frequency), so content above target_fs/2 is removed before decimation.
+
+        Before 2026-12 this was a 6th-order Butterworth low-pass at Wp=target_fs (1200 Hz), i.e.
+        TWICE the new Nyquist (600 Hz), followed by plain decimation: 600-1200 Hz content
+        (spikes / multi-unit activity) aliased into 0-600 Hz, 700-950 Hz landing in the
+        250-500 Hz Fast Ripple band and ~950-1135 Hz in Ripple / High Gamma.
+    """
+
+    factor = int(round(recorded_fs / target_fs))
+    if factor * target_fs != recorded_fs:
+        raise ValueError(f"recorded_fs ({recorded_fs}) must be an integer multiple of target_fs ({target_fs})")
+    return scipy.signal.resample_poly(np.asarray(data, dtype=float), 1, factor)
+
+
+def grab_lfp(filename, notch=60):
+
+    """
+        Load an .eeg/.egf file as one continuous, analysis-ready trace.
+
+        .eeg: 250 Hz, used as recorded. .egf: anti-aliased and decimated 4.8 kHz -> 1.2 kHz
+        (see downsample_egf). Both are then DC-blocked and notch-filtered at `notch` Hz.
+
+        Returns: (signal (np.ndarray, uV), Fs (int))
+    """
+
+    with open(filename, 'rb') as f:
+        is_eeg = 'eeg' in filename
+        with contextlib.closing(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)) as m:
+            start_index = int(m.find(b'data_start') + len('data_start'))  # start of the data
+            stop_index = int(m.find(b'\r\ndata_end'))  # end of the data
+            m = m[start_index:] if stop_index == -1 else m[start_index:stop_index]
+
+            if is_eeg:
+                Fs = 250
+                m = np.frombuffer(m, dtype='>b')
+                m, scalar = bits2uV(m, filename)
+            else:
+                Fs = EGF_ANALYSIS_FS
+                if len(m) % 2 != 0:
+                    m = m[:-1]
+                m = np.frombuffer(m, dtype='<h')
+                m, scalar = bits2uV(m, filename)
+                m = downsample_egf(m, EGF_RECORDED_FS, Fs)
+
+    m = filt.dcblock(m, 0.1, Fs)  # removes DC Offset
+    m = filt.notch_filt(m, Fs, freq=notch, band=10, order=3)  # removes 60 (or 50 Hz)
+    return m, Fs
+
+
+def chunk_signal(m, Fs, chunk_size=10, chunk_overlap=0, label=''):
+
+    """
+        Split a continuous trace into chunk_size-second chunks (the last chunk is shifted back to
+        end at the final sample, as grab_chunks always did).
+    """
+
+    chunks = []
+    chunk_overlap = int(chunk_overlap * Fs)  # converting from seconds to samples
+    concurrent_samples = int(chunk_size * Fs)  # samples that we will analyze per chunk
+    n_samples = int(len(m))
+    index_start = 0
+    index_stop = index_start + concurrent_samples
+    percentages = np.linspace(0.1, 1, 10)
+    max_index = int(n_samples - 1)
+
+    while index_start < max_index:
+
+        if index_stop > max_index:
+            index_stop = max_index
+            index_start = max_index - concurrent_samples
+
+        percent_bool = np.where(index_stop / max_index >= percentages)[0]
+        if len(percent_bool) >= 1:
+            print(
+                '[%s %s]: %d percent complete for the following file: %s!' %
+                (str(datetime.datetime.now().date()),
+                 str(datetime.datetime.now().time())[:8], (int(100 * percentages[percent_bool[-1]])), label))
+            try:
+                percentages = percentages[percent_bool[-1] + 1:]
+            except IndexError:
+                percentages = np.array([])
+
+        chunks.append(m[index_start:index_stop])
+
+        if index_stop == max_index:
+            break
+
+        index_start += concurrent_samples - chunk_overlap  # need the overlap since we took off the beginning
+        index_stop = index_start + concurrent_samples
+
+    return chunks
+
+
 def grab_chunks(filename, notch=60, chunk_size=10, chunk_overlap=0):
 
     """
@@ -133,9 +236,6 @@ def grab_chunks(filename, notch=60, chunk_size=10, chunk_overlap=0):
         chunk_overlap: the amount of overlap (half from the front, and half from the end)
 
     """
-    
-    # Initialize empty list for chunks
-    chunks = []
 
     if chunk_overlap >= chunk_size:
         print(
@@ -151,101 +251,7 @@ def grab_chunks(filename, notch=60, chunk_size=10, chunk_overlap=0):
              str(datetime.datetime.now().time())[:8], filename))
         return
 
-    with open(filename, 'rb') as f:
-
-        is_eeg = False
-        if 'eeg' in filename:
-            is_eeg = True
-
-        with contextlib.closing(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)) as m:
-            # find the data_start
-            start_index = int(m.find(b'data_start') + len('data_start'))  # start of the data
-            stop_index = int(m.find(b'\r\ndata_end'))  # end of the data
-
-            if stop_index == -1:
-                m = m[start_index:]
-            else:
-                m = m[start_index:stop_index]
-            
-            ########## test ##########
-            if is_eeg:
-                Fs = 250
-                f_max = 125
-
-                # reading in the data
-                m = np.frombuffer(m, dtype='>b')
-                m, scalar = bits2uV(m, filename)
-            else:
-                recorded_Fs = 4.8e3
-                Fs = 1200  # this will be the downsampled sampling rate
-                downsamp_factor = recorded_Fs / Fs
-                f_max = 600 #Abid: 4/16/2022
-                if f_max > Fs / 2:
-                    f_max = Fs / 2
-
-                # reading in the data
-                if len(m) % 2 != 0:
-                    m = m[:-1]
-                m = np.frombuffer(m, dtype='<h')
-                m, scalar = bits2uV(m, filename)
-
-                # filter before downsampling to avoid anti-aliasing
-                m = filt.iirfilt(bandtype='low', data=m, Fs=recorded_Fs, Wp=Fs, order=6,
-                                           automatic=0, filttype='butter', showresponse=0)
-
-                # downsample the data so it only is 1.2 kHz instead of 4.8kHz
-                m = m[0::int(downsamp_factor)]
-
-            m = filt.dcblock(m, 0.1, Fs)  # removes DC Offset
-
-            # removes 60 (or 50 Hz)
-            m = filt.notch_filt(m, Fs, freq=notch, band=10, order=3)
-            
-            n_samples = int(len(m))
-
-            chunk_overlap = int(chunk_overlap * Fs)  # converting from seconds to samples
-            chunk_size = int(chunk_size * Fs)  # converting from seconds to samples
-
-            concurrent_samples = chunk_size  # samples that we will analyze per chunk
-
-            ##################### calculate per chunk ######################
-            
-            index_start = 0
-            index_stop = index_start + concurrent_samples
-
-            percentages = np.linspace(0.1, 1, 10)
-            max_index = int(n_samples - 1)
-
-            # Grab chunks
-            while index_start < max_index:
-
-                if index_stop > max_index:
-                    index_stop = max_index
-                    index_start = max_index - concurrent_samples
-
-                percent_bool = np.where(index_stop / max_index >= percentages)[0]
-                if len(percent_bool) >= 1:
-                    print(
-                        '[%s %s]: %d percent complete for the following file: %s!' %
-                        (str(datetime.datetime.now().date()),
-                         str(datetime.datetime.now().time())[:8], (int(100 * percentages[percent_bool[-1]])), filename))
-
-                    try:
-                        percentages = percentages[percent_bool[-1] + 1:]
-                    except IndexError:
-                        percentages = np.array([])
-
-                current_indices = [index_start, index_stop]
-                data = m[current_indices[0]:current_indices[1]]
-                chunks.append(data)
-                data = None
-                
-                if index_stop == max_index:
-                    break
-                
-                index_start += concurrent_samples - chunk_overlap  # need the overlap since we took off the beginning
-                index_stop = index_start + concurrent_samples
-
-    return chunks
+    m, Fs = grab_lfp(filename, notch=notch)
+    return chunk_signal(m, Fs, chunk_size=chunk_size, chunk_overlap=chunk_overlap, label=filename)
 
 # =========================================================================== #

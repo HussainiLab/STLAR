@@ -10,7 +10,7 @@ from math import floor, ceil
 from matplotlib import cm
 from scipy.signal import welch
 from matplotlib import pyplot as plt
-from core.data_loaders import grab_position_data, grab_chunks
+from core.data_loaders import grab_position_data, grab_lfp, chunk_signal
 from core.processors.Tint_Matlab import get_active_eeg, remEEGShift, ReadEEG, bits2uV, speed2D
 from core.processors.spectral_functions import *
 
@@ -68,97 +68,64 @@ def detect_arena_shape(pos_x, pos_y):
             
     return f"{shape_type} (AR: {aspect_ratio:.2f}, R99: {r_99:.2f})"
 
-def compute_polar_binned_analysis(pos_x, pos_y, pos_t, fs, chunks, chunk_size, chunk_pows_perBand, scaling_factor_perBand):
+def compute_polar_binned_analysis(pos_x, pos_y, pos_t, n_chunks, chunk_size, seg_t, seg_pows,
+                                  frame_gate=None, seg_valid=None, segment_s=SPATIAL_SEGMENT_S):
     """
-    Computes binned analysis using polar coordinates (2 rings, 8 sectors = 16 bins).
+    Band power in polar bins (2 equal-area rings x 8 sectors = 16 bins), per chunk and overall.
+
+    Power is position-resolved: each `segment_s` band-power segment (segment_band_powers) is
+    attributed to the bin occupied at the segment centre, and a bin's value is the MEAN power of
+    the segments recorded there. Bins without segments are NaN (never 0), so values are not
+    weighted by how often a bin was visited. Only segments in which every position frame passes
+    `frame_gate` (the speed filter) contribute, so speed-gated maps contain only gated LFP.
+
+    pos_x/pos_y/pos_t must be ALL tracked positions (not speed-filtered): the arena centre and
+    radius come from the full trajectory, so bin geometry is identical for every speed gate.
+
+    Before 2026-12 a chunk's whole-chunk power was copied onto every bin visited during the chunk
+    and 0 written elsewhere, and the speed gate filtered positions only.
     """
-    # 1. Preprocess positions
-    x = np.array(pos_x)
-    y = np.array(pos_y)
-    t = np.array(pos_t)
+    x = np.asarray(pos_x, dtype=float).ravel()
+    y = np.asarray(pos_y, dtype=float).ravel()
+    t = np.asarray(pos_t, dtype=float).ravel()
+    gate = np.ones(len(t), dtype=bool) if frame_gate is None else np.asarray(frame_gate, dtype=bool).ravel()
+    bands = list(seg_pows.keys())
+    if seg_valid is None:
+        seg_valid = gate_segments(seg_t, segment_s, t, gate)
 
     # Note: y-axis flip (camera top/bottom inversion) is already applied upstream
     # by getpos() via arena_config(flip_y=True) in data_loaders.grab_position_data.
     # Do NOT flip y here — it would double-flip and revert the correction.
 
-    # Center and normalize to [-1, 1]
+    # Centre (midpoint of the tracked range) and normalise to [-1, 1] using ALL positions
     min_x, max_x = np.min(x), np.max(x)
     min_y, max_y = np.min(y), np.max(y)
-    width = max_x - min_x
-    height = max_y - min_y
-    
-    if width == 0: width = 1
-    if height == 0: height = 1
-    
-    nx = 2 * (x - min_x) / width - 1
-    ny = 2 * (y - min_y) / height - 1
-    
-    # Convert to polar
-    r = np.sqrt(nx**2 + ny**2)
-    theta = np.arctan2(ny, nx) # [-pi, pi]
-    
-    # 2. Define Bins
-    # Rings: Equal-area split at r = 1/sqrt(2) ≈ 0.7071
-    # Inner ring (0 to 0.7071): area = pi * 0.5
-    # Outer ring (0.7071 to 1.0): area = pi * 0.5
-    n_rings = 2
-    equal_area_radius = 1.0 / np.sqrt(2.0)  # ≈ 0.7071
-    r_bins = [0, equal_area_radius, np.inf]
-    r_indices = np.digitize(r, r_bins) - 1 
-    r_indices = np.clip(r_indices, 0, n_rings - 1)
-    
-    # Sectors: 8 bins from -pi to pi
-    n_sectors = 8
-    theta_edges = np.linspace(-np.pi, np.pi, n_sectors + 1)
-    theta_indices = np.digitize(theta, theta_edges) - 1
-    theta_indices = np.clip(theta_indices, 0, n_sectors - 1)
-    
-    # 3. Process Chunks
-    n_chunks = len(chunks)
-    bands = list(chunk_pows_perBand.keys())
-    
-    # Initialize outputs: Shape (Rings, Sectors, Time)
-    bin_power_timeseries = {band: np.zeros((n_rings, n_sectors, n_chunks)) for band in bands}
-    bin_occupancy = np.zeros((n_rings, n_sectors))
-    bin_occupancy_timeseries = np.zeros((n_rings, n_sectors, n_chunks))
-    bin_dominant_band = np.empty((n_chunks, n_rings, n_sectors), dtype=object)
-    
-    for i in range(n_chunks):
-        t_start = i * chunk_size
-        t_end = (i + 1) * chunk_size
-        
-        mask = (t >= t_start) & (t < t_end)
-        if not np.any(mask):
-            continue
-            
-        chunk_r_idx = r_indices[mask]
-        chunk_th_idx = theta_indices[mask]
-        
-        # Count occupancy
-        flat_indices = chunk_r_idx * n_sectors + chunk_th_idx
-        counts = np.bincount(flat_indices, minlength=n_rings*n_sectors)
-        chunk_occupancy = counts.reshape((n_rings, n_sectors))
-        bin_occupancy += chunk_occupancy
-        bin_occupancy_timeseries[:, :, i] = chunk_occupancy
-        
-        # Mask of visited bins in this chunk
-        visited_mask = chunk_occupancy > 0
-        
-        # Distribute power
-        for band in bands:
-            if i < len(chunk_pows_perBand[band]):
-                power_val = chunk_pows_perBand[band][i]
-                if isinstance(power_val, (list, np.ndarray)):
-                    power_val = np.mean(power_val)
-                bin_power_timeseries[band][:, :, i] = visited_mask * power_val
+    width = (max_x - min_x) or 1
+    height = (max_y - min_y) or 1
 
-    # Determine dominant band
-    # (Simplified: just string label of max band)
-    for i in range(n_chunks):
-        for r_idx in range(n_rings):
-            for s_idx in range(n_sectors):
-                powers = {band: bin_power_timeseries[band][r_idx, s_idx, i] for band in bands}
-                bin_dominant_band[i, r_idx, s_idx] = max(powers, key=powers.get) if sum(powers.values()) > 0 else "None"
+    n_rings, n_sectors = 2, 8
+    equal_area_radius = 1.0 / np.sqrt(2.0)  # inner and outer ring have equal area
+    r_bins = [0, equal_area_radius, np.inf]
+    theta_edges = np.linspace(-np.pi, np.pi, n_sectors + 1)
+
+    def _flat_bin(xs, ys):
+        nx = 2 * (xs - min_x) / width - 1
+        ny = 2 * (ys - min_y) / height - 1
+        r_idx = np.clip(np.digitize(np.sqrt(nx**2 + ny**2), r_bins) - 1, 0, n_rings - 1)
+        th_idx = np.clip(np.digitize(np.arctan2(ny, nx), theta_edges) - 1, 0, n_sectors - 1)
+        return r_idx * n_sectors + th_idx
+
+    # Occupancy of gated position frames
+    frame_chunk = np.floor(t / float(chunk_size)).astype(int)
+    keep = gate & (frame_chunk >= 0) & (frame_chunk < n_chunks)
+    occ_ts = np.zeros((n_rings * n_sectors, n_chunks))
+    np.add.at(occ_ts, (_flat_bin(x[keep], y[keep]), frame_chunk[keep]), 1)
+
+    # Segment power, attributed to the bin at the segment centre
+    sx, sy, ok = segment_positions(seg_t, t, x, y, max_gap=segment_s / 2.0)
+    seg_bin = np.where(seg_valid & ok, _flat_bin(sx, sy), -1)
+    seg_chunk = np.floor(np.asarray(seg_t) / float(chunk_size)).astype(int)
+    per_chunk, overall, counts, _ = bin_segment_powers(seg_bin, seg_chunk, n_rings * n_sectors, n_chunks, seg_pows)
 
     return {
         'type': 'polar',
@@ -166,10 +133,13 @@ def compute_polar_binned_analysis(pos_x, pos_y, pos_t, fs, chunks, chunk_size, c
         'chunk_size': chunk_size,
         'duration': float(t[-1]) if len(t) else float(n_chunks * chunk_size),
         'bands': bands,
-        'bin_power_timeseries': bin_power_timeseries,
-        'bin_occupancy': bin_occupancy,
-        'bin_occupancy_timeseries': bin_occupancy_timeseries,
-        'bin_dominant_band': bin_dominant_band
+        'segment_s': segment_s,
+        'bin_power_timeseries': {b_: per_chunk[b_].reshape(n_rings, n_sectors, n_chunks) for b_ in bands},
+        'bin_mean_power': {b_: overall[b_].reshape(n_rings, n_sectors) for b_ in bands},
+        'bin_segment_count': counts.reshape(n_rings, n_sectors),
+        'bin_occupancy': occ_ts.sum(axis=1).reshape(n_rings, n_sectors),
+        'bin_occupancy_timeseries': occ_ts.reshape(n_rings, n_sectors, n_chunks),
+        'bin_dominant_band': np.array(dominant_band_labels(per_chunk, bands, (n_rings, n_sectors)), dtype=object),
     }
 
 def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: str, 
@@ -241,10 +211,15 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
     
     pos_v = speed2D(pos_x, pos_y, pos_t)
     new_pos_x, new_pos_y, new_pos_t = speed_bins(low_speed, high_speed, pos_v, pos_x, pos_y, pos_t)
-    
+    # Speed gate per position frame (same rule as speed_bins); applied to the LFP below
+    pos_v_flat = np.asarray(pos_v, dtype=float).ravel()
+    frame_gate = (pos_v_flat >= low_speed) & (pos_v_flat <= high_speed)
+
     print("  → Chunking EEG data...")
-    # Chunk eeg data 
-    chunks = grab_chunks(electrophys_file, notch=60, chunk_size=chunk_size, chunk_overlap=0)
+    # Load the trace once; chunk it for the per-chunk spectra, and keep it whole for the
+    # position-resolved / speed-gated segment powers.
+    signal_data, fs = grab_lfp(electrophys_file, notch=60)
+    chunks = chunk_signal(signal_data, fs, chunk_size=chunk_size, chunk_overlap=0, label=electrophys_file)
     
     # Pad chunks if position data extends beyond EEG data
     if len(new_pos_t) > 0 and len(chunks) > 0:
@@ -260,7 +235,22 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
     print("  → Computing scaling factors and powers...")
     # Grab scaling factors. We compute this outside the loop since we only need it once. 
     scaling_factor_perBand, scaling_factor_crossband, chunk_pows_perBand, plot_data = compute_scaling_and_tPowers(self, window_type, pos_x, pos_y, pos_t, chunks, fs)
-    
+
+    print("  → Computing position-resolved band power...")
+    seg_t, seg_pows = segment_band_powers(signal_data, fs, FREQ_RANGES, segment_s=SPATIAL_SEGMENT_S)
+    seg_valid = gate_segments(seg_t, SPATIAL_SEGMENT_S, pos_t, frame_gate)
+
+    # When a speed range is requested, per-chunk band power comes only from LFP recorded while the
+    # animal was inside it (mean of gated 1-s segments; NaN for a chunk with none). Without a
+    # requested gate the whole-chunk Welch estimate is kept.
+    if speed_gate_requested(low_speed, high_speed):
+        print(f"  → Speed gate {low_speed}-{high_speed} cm/s applied to the LFP "
+              f"({int(seg_valid.sum())}/{len(seg_valid)} segments pass)")
+        chunk_pows_perBand = gated_chunk_powers(seg_t, seg_pows, seg_valid, len(chunks), chunk_size)
+        totals = {k: float(np.nansum(np.asarray(v, dtype=float))) for k, v in chunk_pows_perBand.items()}
+        grand = sum(totals.values())
+        scaling_factor_crossband = {k: (v / grand if grand > 0 else np.nan) for k, v in totals.items()}
+
     print("  → Aligning time bins...")
     # Choose indices from time vector that most closely match the chunk size time steps
     num_chunks = len(chunks)
@@ -317,23 +307,15 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
         if "Circle" in arena_shape or "Ellipse" in arena_shape:
             self.signals.text_progress.emit("Computing polar binned analysis (16 bins)...")
             binned_data = compute_polar_binned_analysis(
-                new_pos_x, new_pos_y, new_pos_t,
-                fs=fs,
-                chunks=chunks,
-                chunk_size=chunk_size,
-                chunk_pows_perBand=chunk_pows_perBand,
-                scaling_factor_perBand=scaling_factor_perBand
-            )
+                pos_x, pos_y, pos_t, len(chunks), chunk_size, seg_t, seg_pows,
+                frame_gate=frame_gate, seg_valid=seg_valid)
         else:
             self.signals.text_progress.emit("Computing 4x4 binned analysis...")
             binned_data = compute_binned_freq_analysis(
-                new_pos_x, new_pos_y, new_pos_t,
-                fs=fs,
-                chunks=chunks,
-                chunk_size=chunk_size,
-                chunk_pows_perBand=chunk_pows_perBand,
-                scaling_factor_perBand=scaling_factor_perBand
-            )
+                pos_x, pos_y, pos_t, len(chunks), chunk_size, seg_t, seg_pows,
+                frame_gate=frame_gate, seg_valid=seg_valid)
+        if binned_data is not None:
+            binned_data['speed_gate'] = (float(low_speed), float(high_speed))
         self.signals.text_progress.emit("Binned analysis complete!")
     except Exception as e:
         binned_data = None

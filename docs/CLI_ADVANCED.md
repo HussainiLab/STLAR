@@ -156,10 +156,15 @@ python -m stlar batch-ssm recordings/ --ppm 485 --chunk-size 60 --export-binned-
 
 Useful options:
 - `--chunk-size`
-- `--speed-min`, `--speed-max`
+- `--speed-min`, `--speed-max` — gate the LFP, not just the positions: only 1-s segments in which every position sample lies inside the range contribute to the per-chunk power and to the binned maps. With the default 0–100 cm/s the per-chunk time series is the whole-chunk Welch estimate.
 - `--export-binned-jpgs`, `--export-binned-csvs`
 - `--plot-trajectory`
 - `--eoi-file`
+
+Binned outputs (`*_binned_analysis/`):
+- `*_mean_power_per_chunk` — mean band power of the 1-s segments recorded in each bin during each chunk (empty where the bin had no data).
+- `*_mean_power_overall` — the same over the whole recording, plus the number of segments per bin. Use this one for zone or sector comparisons; per-chunk bins are often sparse.
+- `*_percent_occupancy_per_chunk`, `*_dominant_band_per_chunk`, `*_eois_per_chunk`.
 
 ---
 

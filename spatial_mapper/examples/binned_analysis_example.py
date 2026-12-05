@@ -26,6 +26,8 @@ if str(SRC_DIR) not in sys.path:
 
 from core.data_loaders import grab_position_data
 from core.processors.spectral_functions import (
+    FREQ_RANGES,
+    segment_band_powers,
     compute_binned_freq_analysis,
     export_binned_analysis_to_csv,
     visualize_binned_analysis,
@@ -94,16 +96,9 @@ def main():
 
     # In typical app flow, scaling and band powers are precomputed. For this
     # example we call compute_binned_freq_analysis with minimal inputs.
+    seg_t, seg_pows = segment_band_powers(eeg_data, FS, FREQ_RANGES)
     binned_data = compute_binned_freq_analysis(
-        pos_x,
-        pos_y,
-        pos_t,
-        fs=FS,
-        chunks=chunks,
-        chunk_size=CHUNK_SIZE,
-        chunk_pows_perBand=None,
-        scaling_factor_perBand=None,
-        window_type=WINDOW_TYPE,
+        pos_x, pos_y, pos_t, n_chunks, CHUNK_SIZE, seg_t, seg_pows,
     )
 
     base_name = "demo_session"

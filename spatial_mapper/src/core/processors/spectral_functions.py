@@ -1,5 +1,6 @@
 
 import os
+import warnings
 import cv2
 import numpy as np
 import mmap
@@ -430,6 +431,164 @@ def speed_bins(lower_speed: float, higher_speed: float, pos_v: np.ndarray,
             
     return new_pos_x, new_pos_y, new_pos_t  
 
+# =========================================================================== #
+# Position-resolved and speed-gated band power (2026-12)
+#
+# A chunk's Welch power describes the whole chunk. Copying it onto every spatial bin visited
+# during the chunk gives every visited bin the same value, so binned maps carried no within-chunk
+# spatial information, and averaging them over chunks (unvisited bins held 0) measured visit
+# frequency. Likewise the speed gate used to filter only the POSITION samples, so "rest" and
+# "active" runs analysed identical LFP. The helpers below estimate band power in short segments,
+# so power can be attributed to where (and at what speed) the animal was when it was recorded.
+# =========================================================================== #
+
+SPATIAL_SEGMENT_S = 1.0            # segment length (s) for position-resolved / gated band power
+DEFAULT_SPEED_RANGE = (0.0, 100.0)  # CLI and GUI default speed filter (cm/s)
+
+FREQ_RANGES = {'Delta': np.array([1, 3]),
+               'Theta': np.array([4, 12]),
+               'Beta': np.array([13, 20]),
+               'Low Gamma': np.array([35, 55]),
+               'High Gamma': np.array([65, 120]),
+               'Ripple': np.array([80, 250]),
+               'Fast Ripple': np.array([250, 500])}
+
+
+def speed_gate_requested(low_speed: float, high_speed: float) -> bool:
+    '''True when the user asked for a speed range narrower than the default 0-100 cm/s.'''
+    return float(low_speed) > DEFAULT_SPEED_RANGE[0] or float(high_speed) < DEFAULT_SPEED_RANGE[1]
+
+
+def segment_band_powers(signal_data, fs, freq_ranges=None, segment_s=SPATIAL_SEGMENT_S, window='hann'):
+
+    '''
+        Band power in consecutive, half-overlapping segments of `segment_s` seconds.
+
+        Each segment's PSD is a windowed periodogram (scipy.signal.spectrogram, density scaling,
+        constant detrend) integrated over each band with the trapezoid rule, exactly as
+        tot_power_in_fband does for a whole chunk. A segment value therefore estimates the same
+        quantity (band-limited power) as the chunk value, over `segment_s` instead of a chunk.
+
+        Returns:
+            Tuple: seg_t, seg_pows
+            seg_t (np.ndarray): segment centre times in seconds from the start of the signal
+            seg_pows (dict): {band: np.ndarray of per-segment band power}
+    '''
+
+    freq_ranges = FREQ_RANGES if freq_ranges is None else freq_ranges
+    x = np.asarray(signal_data, dtype=float).ravel()
+    nper = int(round(segment_s * fs))
+    if nper < 4 or len(x) < nper:
+        return np.zeros(0), {band: np.zeros(0) for band in freq_ranges}
+    freq, seg_t, sxx = signal.spectrogram(x, fs=fs, window=window, nperseg=nper,
+                                          noverlap=nper - nper // 2, detrend='constant',
+                                          scaling='density', mode='psd')
+    seg_pows = {}
+    for band, (low, high) in freq_ranges.items():
+        idx = (freq >= low) & (freq <= high)
+        seg_pows[band] = trapezoid(sxx[idx], x=freq[idx], axis=0) if idx.sum() >= 2 else np.zeros(len(seg_t))
+    return seg_t, seg_pows
+
+
+def gate_segments(seg_t, segment_s, pos_t, frame_gate):
+
+    '''
+        Speed gate for segments: True where the segment's span contains at least one position
+        frame and EVERY position frame inside it passes `frame_gate` (bool per frame).
+    '''
+
+    pos_t = np.asarray(pos_t, dtype=float).ravel()
+    gate = np.asarray(frame_gate, dtype=bool).ravel()
+    seg_t = np.asarray(seg_t, dtype=float).ravel()
+    lo = np.searchsorted(pos_t, seg_t - segment_s / 2.0, side='left')
+    hi = np.searchsorted(pos_t, seg_t + segment_s / 2.0, side='left')
+    cum = np.concatenate([[0], np.cumsum(gate)])
+    n_frames = hi - lo
+    return (n_frames > 0) & ((cum[hi] - cum[lo]) == n_frames)
+
+
+def segment_positions(seg_t, pos_t, pos_x, pos_y, max_gap):
+
+    '''
+        Position of the animal at each segment centre (nearest frame). `ok` is False where the
+        nearest frame is more than `max_gap` seconds away (tracking gap).
+    '''
+
+    pos_t = np.asarray(pos_t, dtype=float).ravel()
+    seg_t = np.asarray(seg_t, dtype=float).ravel()
+    if len(pos_t) == 0 or len(seg_t) == 0:
+        return np.zeros(len(seg_t)), np.zeros(len(seg_t)), np.zeros(len(seg_t), dtype=bool)
+    i = np.clip(np.searchsorted(pos_t, seg_t), 1, max(len(pos_t) - 1, 1))
+    if len(pos_t) == 1:
+        i = np.zeros(len(seg_t), dtype=int)
+    else:
+        i = np.where(np.abs(pos_t[i - 1] - seg_t) <= np.abs(pos_t[i] - seg_t), i - 1, i)
+    ok = np.abs(pos_t[i] - seg_t) <= max_gap
+    return np.asarray(pos_x).ravel()[i], np.asarray(pos_y).ravel()[i], ok
+
+
+def gated_chunk_powers(seg_t, seg_pows, seg_valid, n_chunks, chunk_size):
+
+    '''
+        Per-chunk band power from speed-gated segments only: mean over the valid segments whose
+        centre lies in the chunk; NaN for a chunk with no valid segment. Same (n_chunks, 1)
+        layout as tPowers_Fband_chunked.
+    '''
+
+    seg_t = np.asarray(seg_t, dtype=float)
+    chunk_idx = np.floor(seg_t / float(chunk_size)).astype(int)
+    out = {}
+    for band, pows in seg_pows.items():
+        arr = np.empty((n_chunks, 1), dtype=object)
+        for i in range(n_chunks):
+            m = seg_valid & (chunk_idx == i)
+            arr[i, 0] = float(np.mean(pows[m])) if m.any() else np.nan
+        out[band] = arr
+    return out
+
+
+def bin_segment_powers(seg_bin, seg_chunk, n_bins, n_chunks, seg_pows):
+
+    '''
+        Average segment band powers per spatial bin, per chunk and overall.
+
+        seg_bin: flat bin index per segment (-1 = excluded); seg_chunk: chunk index per segment.
+        Returns (per_chunk {band: (n_bins, n_chunks)}, overall {band: (n_bins,)}, counts (n_bins,),
+        counts_per_chunk (n_bins, n_chunks)). Bins without segments are NaN, never 0.
+    '''
+
+    use = (seg_bin >= 0) & (seg_chunk >= 0) & (seg_chunk < n_chunks)
+    b, c = seg_bin[use], seg_chunk[use]
+    counts_pc = np.zeros((n_bins, n_chunks))
+    np.add.at(counts_pc, (b, c), 1)
+    counts = counts_pc.sum(axis=1)
+    per_chunk, overall = {}, {}
+    for band, pows in seg_pows.items():
+        sums_pc = np.zeros((n_bins, n_chunks))
+        np.add.at(sums_pc, (b, c), np.asarray(pows)[use])
+        with np.errstate(divide='ignore', invalid='ignore'):
+            per_chunk[band] = np.where(counts_pc > 0, sums_pc / counts_pc, np.nan)
+            overall[band] = np.where(counts > 0, sums_pc.sum(axis=1) / counts, np.nan)
+    return per_chunk, overall, counts, counts_pc
+
+
+def dominant_band_labels(per_chunk_power, bands, shape):
+
+    '''Label of the highest-power band per bin per chunk; "None" where no band has data.'''
+
+    n_chunks = per_chunk_power[bands[0]].shape[-1]
+    stacked = np.stack([per_chunk_power[b] for b in bands])          # (n_bands, n_bins, n_chunks)
+    labels = []
+    for i in range(n_chunks):
+        lab = np.empty(shape, dtype=object)
+        flat = lab.reshape(-1)
+        col = stacked[:, :, i]
+        for j in range(col.shape[1]):
+            v = col[:, j]
+            flat[j] = bands[int(np.nanargmax(v))] if np.isfinite(v).any() and np.nanmax(v) > 0 else "None"
+        labels.append(lab)
+    return labels
+
 # =========================================================================== #  
 
 # Credit:
@@ -469,170 +628,100 @@ def finder(a, b):
 
 # =========================================================================== #
 
-def compute_binned_freq_analysis(pos_x: np.ndarray, pos_y: np.ndarray, pos_t: np.ndarray, 
-                                 fs: int, chunks: list, chunk_size: int, **kwargs) -> dict:
-    
+def compute_binned_freq_analysis(pos_x: np.ndarray, pos_y: np.ndarray, pos_t: np.ndarray,
+                                 n_chunks: int, chunk_size: float, seg_t: np.ndarray, seg_pows: dict,
+                                 frame_gate: np.ndarray = None, seg_valid: np.ndarray = None,
+                                 segment_s: float = SPATIAL_SEGMENT_S) -> dict:
+
     '''
-        Divides frequency maps into 4x4 spatial bins and analyzes power distribution 
-        across multiple frequency bands. Tracks changes across time chunks.
+        Band power in 4x4 spatial bins (rectangular arenas), per time chunk and overall.
+
+        Power is position-resolved: each `segment_s` band-power segment (segment_band_powers) is
+        attributed to the bin the animal occupied at the segment centre, and a bin's value is the
+        MEAN power of the segments recorded there. Bins without segments are NaN (not 0), so
+        averages are not weighted by visit frequency. Only segments that pass the speed gate
+        (every position frame inside the segment passes `frame_gate`) are used.
 
         Params:
-            pos_x, pos_y, pos_t (np.ndarray): 
-                x,y coordinates, and timestamp arrays respectively
-            fs (int):
-                Sampling frequency
-            chunks (list):
-                List containing 'n' second signal chunks
-            chunk_size (int):
-                Length of signal chunks in an integer number of seconds
-
-        Kwargs:
-            chunk_pows_perBand (dict):
-                Dictionary containing the total power per chunk for each frequency band
-            scaling_factor_perBand (dict, optional):
-                Dictionary containing normalization factors per band (not required)
+            pos_x, pos_y, pos_t (np.ndarray):
+                ALL tracked positions/times (not speed-filtered). Bin edges come from the full
+                trajectory, so bin geometry does not change with the speed gate.
+            n_chunks (int), chunk_size (float):
+                Number and length (s) of the time chunks.
+            seg_t, seg_pows:
+                Output of segment_band_powers.
+            frame_gate (np.ndarray[bool], optional):
+                Speed gate per position frame (default: all frames pass).
+            seg_valid (np.ndarray[bool], optional):
+                Precomputed segment gate (default: gate_segments(seg_t, segment_s, pos_t, frame_gate)).
 
         Returns:
-            dict: binned_analysis_data
-            ------
-            Dictionary structure:
-            {
-                'bins_grid': 4x4 array of bin coordinates,
-                'time_chunks': number of time chunks analyzed,
-                'bands': list of frequency bands,
-                'bin_power_timeseries': {band_name: 4x4x(n_chunks) array},
-                'bin_dominant_band': {chunk_idx: 4x4 array of dominant band names},
-                'bin_occupancy': 4x4 array of occupancy per bin,
-                'bin_statistics': {band_name: {'mean': value, 'max': value, 'min': value, 'std': value}}
-            }
+            dict with keys
+                'bin_power_timeseries': {band: 4x4xn_chunks mean power, NaN where no data},
+                'bin_mean_power': {band: 4x4 mean power over the whole recording},
+                'bin_segment_count': 4x4 number of segments contributing,
+                'bin_occupancy': 4x4 seconds of gated position frames,
+                'bin_occupancy_timeseries': 4x4xn_chunks gated frame counts,
+                'bin_dominant_band': list (per chunk) of 4x4 band labels,
+                'bin_statistics': {band: {'mean','max','min','std'}} across chunks,
+                plus 'x_bin_edges', 'y_bin_edges', 'time_chunks', 'chunk_size', 'duration',
+                'bands', 'segment_s'.
     '''
-    
-    chunk_pows_perBand = kwargs.get('chunk_pows_perBand', None)
-    scaling_factor_perBand = kwargs.get('scaling_factor_perBand', None)
-    
-    if chunk_pows_perBand is None:
-        raise ValueError("chunk_pows_perBand required in kwargs")
-    
-    # Define frequency bands
-    freq_ranges = {'Delta': np.array([1, 3]), 
-                   'Theta': np.array([4, 12]),
-                   'Beta': np.array([13, 20]),
-                   'Low Gamma': np.array([35, 55]),
-                   'High Gamma': np.array([65, 120]),
-                   'Ripple': np.array([80, 250]),
-                   'Fast Ripple': np.array([250, 500])}
-    
-    # Position boundaries
-    min_x, max_x = min(pos_x), max(pos_x)
-    min_y, max_y = min(pos_y), max(pos_y)
-    
-    # Create 4x4 bin boundaries
-    x_bin_edges = np.linspace(min_x, max_x, 5)  # 5 edges for 4 bins
-    y_bin_edges = np.linspace(min_y, max_y, 5)
-    
-    # Time vector for associating chunks
-    n_time_chunks = len(chunks)
-    time_vec = np.linspace(0, pos_t[-1], n_time_chunks)
 
-    # Create time chunk indices aligned to EEG chunks (prevents dropping the last bin)
-    spaced_t = np.arange(0, n_time_chunks + 1, dtype=float) * float(chunk_size)
-    if spaced_t[-1] < float(pos_t[-1]):
-        spaced_t[-1] = float(pos_t[-1])
+    x = np.asarray(pos_x, dtype=float).ravel()
+    y = np.asarray(pos_y, dtype=float).ravel()
+    t = np.asarray(pos_t, dtype=float).ravel()
+    gate = np.ones(len(t), dtype=bool) if frame_gate is None else np.asarray(frame_gate, dtype=bool).ravel()
+    bands = list(seg_pows.keys())
+    if seg_valid is None:
+        seg_valid = gate_segments(seg_t, segment_s, t, gate)
 
-    boundaries = np.searchsorted(pos_t, spaced_t, side='left')
-    boundaries[-1] = len(pos_t)
-    boundaries = np.clip(boundaries, 0, len(pos_t))
-    boundaries = np.maximum.accumulate(boundaries)
-    
-    # Initialize data structures
-    bin_power_timeseries = {band: np.zeros((4, 4, n_time_chunks)) 
-                           for band in freq_ranges.keys()}
-    bin_occupancy = np.zeros((4, 4))
-    bin_dominant_band = [np.empty((4, 4), dtype=object) for _ in range(n_time_chunks)]
-    
-    # Compute scaling factor for occupancy
-    occ_fs = float(pos_t[1] - pos_t[0])
-    occ_scaling_factor = len(pos_t) * occ_fs
-    
-    # Process each time chunk
-    for chunk_idx in range(n_time_chunks):
-        chunk_num = chunk_idx
-        start_idx = boundaries[chunk_idx]
-        end_idx = boundaries[chunk_idx + 1]
-        
-        # Process each position sample in this time chunk
-        for pos_idx in range(start_idx, end_idx):
-            x_pos = float(pos_x[pos_idx])
-            y_pos = float(pos_y[pos_idx])
-            t_pos = float(pos_t[pos_idx])
-            
-            # Find which bin this position falls into
-            x_bin = np.digitize(x_pos, x_bin_edges) - 1
-            y_bin = np.digitize(y_pos, y_bin_edges) - 1
-            
-            # Clamp to valid bin range
-            x_bin = np.clip(x_bin, 0, 3)
-            y_bin = np.clip(y_bin, 0, 3)
-            
-            # Find closest chunk index
-            chunk_time_idx = np.abs(time_vec - t_pos).argmin()
-            
-            # Accumulate power for each band in this bin
-            for band_name in freq_ranges.keys():
-                power_val = chunk_pows_perBand[band_name][chunk_time_idx][0]
-                bin_power_timeseries[band_name][x_bin, y_bin, chunk_num] += power_val
-            
-            # Accumulate occupancy
-            bin_occupancy[x_bin, y_bin] += occ_fs
-        
-        # Determine dominant band per bin for this time chunk
-        for x_bin in range(4):
-            for y_bin in range(4):
-                # Get power values for all bands in this bin at this time
-                band_powers = {band: bin_power_timeseries[band][x_bin, y_bin, chunk_num]
-                             for band in freq_ranges.keys()}
-                
-                # Find dominant band (highest power)
-                dominant = max(band_powers, key=band_powers.get)
-                bin_dominant_band[chunk_num][x_bin, y_bin] = dominant
-    
-    # Normalize occupancy-based power (per unit time spent in bin)
-    normalized_bin_power = {}
-    for band in freq_ranges.keys():
-        normalized_bin_power[band] = np.zeros_like(bin_power_timeseries[band])
-        for t in range(n_time_chunks):
-            for x in range(4):
-                for y in range(4):
-                    if bin_occupancy[x, y] > 0:
-                        normalized_bin_power[band][x, y, t] = (
-                            bin_power_timeseries[band][x, y, t] / bin_occupancy[x, y]
-                        )
-    
-    # Compute statistics across all time chunks for each band and bin
-    bin_statistics = {}
-    for band in freq_ranges.keys():
-        bin_statistics[band] = {
-            'mean': np.mean(normalized_bin_power[band], axis=2),
-            'max': np.max(normalized_bin_power[band], axis=2),
-            'min': np.min(normalized_bin_power[band], axis=2),
-            'std': np.std(normalized_bin_power[band], axis=2)
-        }
-    
-    # Package results
-    binned_analysis_data = {
+    x_bin_edges = np.linspace(np.min(x), np.max(x), 5)
+    y_bin_edges = np.linspace(np.min(y), np.max(y), 5)
+
+    def _flat_bin(xs, ys):
+        xb = np.clip(np.digitize(xs, x_bin_edges) - 1, 0, 3)
+        yb = np.clip(np.digitize(ys, y_bin_edges) - 1, 0, 3)
+        return xb * 4 + yb
+
+    # occupancy of gated frames
+    frame_chunk = np.floor(t / float(chunk_size)).astype(int)
+    keep = gate & (frame_chunk >= 0) & (frame_chunk < n_chunks)
+    occ_ts = np.zeros((16, n_chunks))
+    np.add.at(occ_ts, (_flat_bin(x[keep], y[keep]), frame_chunk[keep]), 1)
+    occ_dt = float(np.median(np.diff(t))) if len(t) > 1 else 0.0
+
+    # power per segment, attributed to the bin at the segment centre
+    sx, sy, ok = segment_positions(seg_t, t, x, y, max_gap=segment_s / 2.0)
+    seg_bin = np.where(seg_valid & ok, _flat_bin(sx, sy), -1)
+    seg_chunk = np.floor(np.asarray(seg_t) / float(chunk_size)).astype(int)
+    per_chunk, overall, counts, _ = bin_segment_powers(seg_bin, seg_chunk, 16, n_chunks, seg_pows)
+
+    bin_power_timeseries = {b: per_chunk[b].reshape(4, 4, n_chunks) for b in bands}
+    bin_mean_power = {b: overall[b].reshape(4, 4) for b in bands}
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)       # all-NaN bins
+        bin_statistics = {b: {'mean': bin_mean_power[b],
+                              'max': np.nanmax(bin_power_timeseries[b], axis=2),
+                              'min': np.nanmin(bin_power_timeseries[b], axis=2),
+                              'std': np.nanstd(bin_power_timeseries[b], axis=2)} for b in bands}
+
+    return {
         'x_bin_edges': x_bin_edges,
         'y_bin_edges': y_bin_edges,
-        'time_chunks': n_time_chunks,
+        'time_chunks': n_chunks,
         'chunk_size': chunk_size,
-        'duration': float(pos_t[-1]) if len(pos_t) else float(n_time_chunks * chunk_size),
-        'bands': list(freq_ranges.keys()),
-        'bin_power_timeseries': normalized_bin_power,
-        'bin_dominant_band': bin_dominant_band,
-        'bin_occupancy': bin_occupancy,
-        'bin_statistics': bin_statistics
+        'duration': float(t[-1]) if len(t) else float(n_chunks * chunk_size),
+        'bands': bands,
+        'segment_s': segment_s,
+        'bin_power_timeseries': bin_power_timeseries,
+        'bin_mean_power': bin_mean_power,
+        'bin_segment_count': counts.reshape(4, 4),
+        'bin_dominant_band': dominant_band_labels(per_chunk, bands, (4, 4)),
+        'bin_occupancy': occ_ts.sum(axis=1).reshape(4, 4) * occ_dt,
+        'bin_occupancy_timeseries': occ_ts.reshape(4, 4, n_chunks),
+        'bin_statistics': bin_statistics,
     }
-    
-    return binned_analysis_data
 
 # =========================================================================== #
 
@@ -686,11 +775,13 @@ def export_binned_analysis_to_csv(binned_data: dict, output_path: str, pos_x_chu
         for band in bands:
             band_power_chunk = binned_data['bin_power_timeseries'][band][:, :, t]
             with np.errstate(divide='ignore', invalid='ignore'):
-                pct = np.where(total_power_chunk > 0, (band_power_chunk / total_power_chunk) * 100.0, 0.0)
+                pct = np.where(total_power_chunk > 0, (band_power_chunk / total_power_chunk) * 100.0, np.nan)
             percent_power[band][:, :, t] = pct
 
-    # Percent power mean across time chunks
-    percent_power_mean = {band: np.mean(percent_power[band], axis=2) for band in bands}
+    # Percent power mean across time chunks (bins without data are NaN and are skipped)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        percent_power_mean = {band: np.nanmean(percent_power[band], axis=2) for band in bands}
 
     # Helper to reshape (4,4,n_chunks) -> (n_chunks, 16) and add Chunk column
     def prepare_matrix(data_3d):
@@ -707,8 +798,15 @@ def export_binned_analysis_to_csv(binned_data: dict, output_path: str, pos_x_chu
     total_power = np.sum(all_bands_power, axis=0)  # (4, 4, n_chunks)
     for band in bands:
         with np.errstate(divide='ignore', invalid='ignore'):
-            pct_data = np.where(total_power > 0, (binned_data['bin_power_timeseries'][band] / total_power) * 100.0, 0.0)
+            pct_data = np.where(total_power > 0, (binned_data['bin_power_timeseries'][band] / total_power) * 100.0, np.nan)
         percent_per_chunk[band] = prepare_matrix(pct_data)
+
+    # Whole-recording mean power per bin (position-resolved; NaN where the bin has no data)
+    overall_rows = None
+    if 'bin_mean_power' in binned_data:
+        overall_rows = [[band] + [float(v) for v in np.asarray(binned_data['bin_mean_power'][band]).reshape(-1)]
+                        for band in bands]
+        overall_rows.append(['Segments'] + [float(v) for v in np.asarray(binned_data['bin_segment_count']).reshape(-1)])
 
     # Dominant band per chunk matrix (strings)
     dom_data = np.array(binned_data['bin_dominant_band'])  # (n_chunks, 4, 4)
@@ -802,6 +900,17 @@ def export_binned_analysis_to_csv(binned_data: dict, output_path: str, pos_x_chu
         if occ_ts_file is not None:
             files.append(occ_ts_file)
 
+        if overall_rows is not None:
+            overall_file = f"{output_path}_mean_power_overall.xlsx"
+            wb_all = openpyxl.Workbook()
+            ws = wb_all.active
+            ws.title = 'Mean Power (recording)'
+            ws.append(["Band"] + [f"Bin_{i+1}" for i in range(16)])
+            for row in overall_rows:
+                ws.append(row)
+            wb_all.save(overall_file)
+            files.append(overall_file)
+
         # EOIs per chunk if provided: compute and save
         eoi_file = None
         if has_eoi_segments:
@@ -848,6 +957,14 @@ def export_binned_analysis_to_csv(binned_data: dict, output_path: str, pos_x_chu
             out_file = f"{output_path}_percent_power_{band}_per_chunk.csv"
             np.savetxt(out_file, percent_per_chunk[band], delimiter=',')
             csv_files.append(out_file)
+
+        if overall_rows is not None:
+            overall_out = f"{output_path}_mean_power_overall.csv"
+            with open(overall_out, 'w', newline='') as f:
+                writer = csv.writer(f)
+                writer.writerow(["Band"] + [f"Bin_{i+1}" for i in range(16)])
+                writer.writerows(overall_rows)
+            csv_files.append(overall_out)
 
         # Occupancy per chunk CSV if available
         if occ_timeseries_matrix is not None:
@@ -1263,7 +1380,7 @@ def export_binned_analysis_jpgs(binned_data: dict, output_folder: str, base_name
         for band in bands:
             band_power_chunk = binned_data['bin_power_timeseries'][band][:, :, chunk_idx]
             with np.errstate(divide='ignore', invalid='ignore'):
-                pct = np.where(total_power_chunk > 0, (band_power_chunk / total_power_chunk) * 100.0, 0.0)
+                pct = np.where(total_power_chunk > 0, (band_power_chunk / total_power_chunk) * 100.0, np.nan)
             percent_power_chunk[band] = pct
 
         # Display bands
