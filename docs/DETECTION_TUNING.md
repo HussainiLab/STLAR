@@ -18,7 +18,7 @@ If you're detecting many low-amplitude or noisy events (e.g., <200 µV peak-to-p
 - **When to use:** Noisy recordings, high baseline activity
 
 **GUI:** HFO Detection window → Hilbert Parameters → "Threshold (SD)"  
-**CLI:** `--hilbert-threshold-sd 4.5`
+**CLI:** `hilbert-batch --threshold-sd 4.5`; `consensus-batch --hilbert-threshold-sd 4.5`
 
 ---
 
@@ -48,7 +48,7 @@ If you're detecting many low-amplitude or noisy events (e.g., <200 µV peak-to-p
 - **When to use:** Prioritizing high-confidence detections
 
 **GUI:** HFO Detection window → Detection Parameters → "Required Peaks" / "Peak Threshold SD"  
-**CLI:** `--required-peaks 6 --required-peak-threshold-sd 6.0`
+**CLI:** `hilbert-batch --required-peaks 6 --required-peak-threshold-sd 6.0`; `consensus-batch --required-peaks 6 --required-peak-sd 6.0`
 
 ---
 
@@ -96,7 +96,7 @@ If you're detecting many low-amplitude or noisy events (e.g., <200 µV peak-to-p
 ### Conservative (Fewer False Positives)
 ```bash
 python -m stlar hilbert-batch -f recording.egf \
-  --hilbert-threshold-sd 4.5 \
+  --threshold-sd 4.5 \
   --required-peaks 6 \
   --required-peak-threshold-sd 6.0 \
   --min-duration-ms 15
@@ -109,7 +109,7 @@ python -m stlar consensus-batch -f recording.egf \
   --ste-threshold 3.5 \
   --mni-percentile 99.0 \
   --required-peaks 8 \
-  --required-peak-threshold-sd 7.0
+  --required-peak-sd 7.0
 ```
 
 ---

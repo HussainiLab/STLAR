@@ -3,7 +3,7 @@ Unit tests for hilbert_detect_events function, especially empty-epoch handling.
 """
 import numpy as np
 import pytest
-from .Score import hilbert_detect_events
+from hfoGUI.core.Score import hilbert_detect_events
 
 
 def test_empty_epochs_large_window():

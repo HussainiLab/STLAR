@@ -16,10 +16,9 @@ authors = [
 license = {text = "GPL-3.0"}
 classifiers = [
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
     "Operating System :: OS Independent",
     "Development Status :: 4 - Beta",
@@ -28,6 +27,7 @@ classifiers = [
 ]
 keywords = ["HFO", "LFP", "neuroscience", "electrophysiology", "analysis"]
 dependencies = [
+    # every third-party module imported by stlar/, hfoGUI/ and spatial_mapper/src/ (torch/onnxruntime: [dl])
     "PyQt5",
     "pillow",
     "numpy",
@@ -36,6 +36,12 @@ dependencies = [
     "matplotlib",
     "pandas",
     "pyfftw",
+    "opencv-python",
+    "openpyxl",
+    "tqdm",
+    "psutil",
+    "PeakUtils",
+    "scikit-learn",
 ]
 
 [project.optional-dependencies]
@@ -58,8 +64,13 @@ Documentation = "https://github.com/HussainiLab/STLAR/tree/main/docs"
 [project.scripts]
 stlar = "stlar.__main__:main"
 
-[tool.setuptools]
-packages = ["stlar", "hfoGUI", "spatial_mapper"]
+# Listing only the three top-level names shipped 7 .py files: a non-editable `pip install .` (or
+# git+https) had no hfoGUI.core, hfoGUI.dl_training or spatial_mapper. Find all subpackages,
+# including folders without __init__.py (namespace packages), e.g. hfoGUI/dl_training.
+[tool.setuptools.packages.find]
+include = ["stlar*", "hfoGUI*", "spatial_mapper*"]
+exclude = ["*.tests", "*.tests.*", "spatial_mapper.examples*"]
+namespaces = true
 
 [tool.setuptools.package-data]
 stlar = ["img/*.png"]

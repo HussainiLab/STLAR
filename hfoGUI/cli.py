@@ -534,6 +534,7 @@ def build_parser() -> argparse.ArgumentParser:
     train_dl.add_argument('--model-type', type=int, default=2, help='Model architecture: 1=SimpleCNN, 2=ResNet1D, 3=InceptionTime, 4=Transformer, 5=2D_CNN, 6=HFO_2D_CNN (default: 2)')
     train_dl.add_argument('--use-cwt', action='store_true', help='Use CWT/Scalogram preprocessing for 2D models (types 5, 6)')
     train_dl.add_argument('--fs', type=float, default=4800.0, help='Sampling frequency in Hz (required for --use-cwt, default: 4800.0)')
+    train_dl.add_argument('--debug-cwt', type=str, default=None, help='With --use-cwt: save CWT scalogram images to this directory for inspection')
     train_dl.add_argument('--no-plot', action='store_true', help='Disable saving training curve plots')
     train_dl.add_argument('--gui', action='store_true', help='Show real-time training GUI with live plots')
     train_dl.add_argument('-v', '--verbose', action='store_true', help='Verbose logging')
@@ -1293,6 +1294,8 @@ def run_train_dl(args: argparse.Namespace):
                     if args.use_cwt:
                         train_argv.append('--use-cwt')
                         train_argv.extend(['--fs', str(args.fs)])
+                        if getattr(args, 'debug_cwt', None):
+                            train_argv.extend(['--debug-cwt', str(Path(args.debug_cwt) / session_name)])
                     if args.no_plot:
                         train_argv.append('--no-plot')
                     if args.gui:
@@ -1350,6 +1353,8 @@ def run_train_dl(args: argparse.Namespace):
             if args.use_cwt:
                 train_argv.append('--use-cwt')
                 train_argv.extend(['--fs', str(args.fs)])
+                if getattr(args, 'debug_cwt', None):
+                    train_argv.extend(['--debug-cwt', str(args.debug_cwt)])
             if args.no_plot:
                 train_argv.append('--no-plot')
             if args.gui:
