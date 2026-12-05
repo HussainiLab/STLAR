@@ -154,166 +154,85 @@ def compute_tracking_chunks(pos_x, pos_y, pos_t, chunk_size, n_chunks=None):
 
 # =========================================================================== #
 
-def compute_freq_map(self, freq_range: str, pos_x: np.ndarray, pos_y: np.ndarray, pos_t: np.ndarray, 
-                     fs: int, chunks: list, chunk_size: int, **kwargs) -> list:
-    
-    '''
-        Maps the frequency power in a specific band as a function of subject position
+def compute_freq_map_arrays(freq_range, pos_x, pos_y, pos_t, n_chunks, chunk_size, seg_t, seg_pows,
+                            seg_valid=None, segment_s=1.0, map_res=100, extent=None):
+    """
+    Per-chunk spatial maps of band power as float arrays (map_res x map_res, rotated for display,
+    smoothed as sum/occupancy like a firing-rate map, scaled 0-1 by the maximum over ALL chunks so brightness is comparable across chunks).
 
-        Params:
-            freq_range (str):
-                Choose frequency band ('Delta', 'Theta', 'Beta', 'Low_Gamma', or 'High_Gamma')
-            pos_x, pos_y, pos_t (np.ndarray): 
-                x,y coordinates, and timestamp arrays respectively
-            fs (int):
-                Sampling frequency
-            chunks (list):
-                List containing 'n' second signal chunks
-            chunk_size (int):
-                Length of signal chunks in an integer number of seconds
+    Each position frame takes the power of the 1-s segment (segment_band_powers) at that moment;
+    a pixel's value is the MEAN power of the frames recorded there; only segments passing the speed
+    gate (seg_valid) contribute. Before 2026-12 every frame in a chunk got the WHOLE-chunk power
+    (looked up via linspace(0, T, n_chunks), which could also pick the next chunk), so a map was the
+    animal's path painted in one value.
 
-        Kwargs*:
-            scaling_factor_perBand (dict):
-                Dictionary containing the normalization factor for each frequency band
-            chunk_pows_perBand (dict):
-                Dictionary containing the total power across the whole signal in each band
+    extent: (min_x, max_x, min_y, max_y) of the map; default the range of pos_x/pos_y. Pass the full
+    trajectory's range so speed-gated maps keep the same geometry.
+    """
+    x = np.asarray(pos_x, dtype=float).ravel(); y = np.asarray(pos_y, dtype=float).ravel()
+    t = np.asarray(pos_t, dtype=float).ravel()
+    seg_t = np.asarray(seg_t, dtype=float); pw = np.asarray(seg_pows[freq_range], dtype=float)
+    valid = np.ones(len(seg_t), bool) if seg_valid is None else np.asarray(seg_valid, bool)
+    min_x, max_x, min_y, max_y = extent if extent is not None else (x.min(), x.max(), y.min(), y.max())
 
-        Returns:
-            List: maps
-            ------
-            A list of frequency maps, one map per signal chunk. This is for one frequency band. 
-    '''
-
-    # Grab kwargs
-    chunk_pows_perBand = kwargs.get('chunk_pows_perBand', None)
-    scaling_factor_perBand = kwargs.get('scaling_factor_perBand', None)
-    
-    # Set kernel and std block sizes to about 20% of the map sizes in preparation for convolutional smoothing.
-    # Reduced to 100 pixels for smaller display size (was 200)
-    map_res = 100
     kernlen = int(map_res * 0.2)
-    std = int(kernlen * 0.2)
+    kernel = gkern(kernlen, int(kernlen * 0.2))
 
-    # Smooth via kernel convolution
-    kernel = gkern(kernlen,std)
-    
-    # Vector that will help associate each chunk with the current time in pos_t
-    time_vec = np.linspace(0,pos_t[-1], len(chunks))
-    
-    ########### Compute the spectral density per chunk ###########
-    # Min and max dimensions of arena for scaling 
-    min_x = min(pos_x)
-    max_x = max(pos_x)
-    min_y = min(pos_y)
-    max_y = max(pos_y)
-    
-    # Calculate the new dimensions of the frequncy map
-    width = np.abs(max_x - min_x)
-    height = np.abs(max_y - min_y)
-    
-    if height == 0 or width == 0:
-        resize_ratio = 1.0
-    else:
-        resize_ratio = width / height
+    def _grid(v, lo, hi):
+        span = (hi - lo) or 1.0
+        return np.clip(np.rint((v - lo) / span * (map_res - 1)), 0, map_res - 1).astype(int)
 
-    # Ensure the largest dimension of the map is 200
-    base_resolution_scale = map_res
-    
-    # Adjust the map dimensions based on which side is longer or shorter
-    if resize_ratio > 1:
-      x_resize = int(np.ceil (base_resolution_scale*resize_ratio)) 
-      y_resize = base_resolution_scale
-      
-    elif resize_ratio < 1: 
-        x_resize = base_resolution_scale
-        y_resize = int(np.ceil (base_resolution_scale*(1/resize_ratio)))
-     
-    # If the map is perfectly symmetrical, set both sides to 200
-    else: 
-        x_resize = base_resolution_scale
-        y_resize = base_resolution_scale
-    
-    # Equally part the x and y dimensions of the map into 200 spatial bins
-    row_values = np.linspace(min_x, max_x, map_res)
-    column_values = np.linspace(min_y, max_y, map_res)
-    
-    # Build chunk boundaries based on the EEG chunk count to avoid off-by-one drop
-    n_chunks = len(chunks)
-    spaced_t = np.arange(0, n_chunks + 1, dtype=float) * float(chunk_size)
-    if spaced_t[-1] < float(pos_t[-1]):
-        spaced_t[-1] = float(pos_t[-1])
+    rows, cols = _grid(x, min_x, max_x), _grid(y, min_y, max_y)
+    # power of the segment nearest each frame (if it is within the segment and passes the gate)
+    k = np.clip(np.searchsorted(seg_t, t), 1, max(len(seg_t) - 1, 1)) if len(seg_t) > 1 else np.zeros(len(t), int)
+    if len(seg_t) > 1:
+        k = np.where(np.abs(seg_t[k - 1] - t) <= np.abs(seg_t[k] - t), k - 1, k)
+    ok = (len(seg_t) > 0) & (np.abs(seg_t[k] - t) <= segment_s / 2.0) & valid[k] if len(seg_t) else np.zeros(len(t), bool)
+    frame_power = np.where(ok, pw[k] if len(seg_t) else 0.0, 0.0)
+    chunk_of = np.floor(t / float(chunk_size)).astype(int)
 
-    boundaries = np.searchsorted(pos_t, spaced_t, side='left')
-    boundaries[-1] = len(pos_t)
-    boundaries = np.clip(boundaries, 0, len(pos_t))
-    boundaries = np.maximum.accumulate(boundaries)
-    
-    # Compute a scaling factor for the occupancy map
-    occ_fs = float(pos_t[1] - pos_t[0])
-    occ_scaling_factor = len(pos_t) * occ_fs
-    maximum_value = index = 0
-    # Initialize the number of maps based on the number of EEG chunks
-    maps = [None] * n_chunks
-    
-    # Iterate through each 'time chunk', and generate the maps per chunk
+    maps, vmax = [], 0.0
     for i in range(n_chunks):
-        start_idx = boundaries[i]
-        end_idx = boundaries[i + 1]
-        
-        # Initialize empty occupancy and eeg maps
-        occ_map_raw = np.zeros((map_res, map_res))
-        eeg_map_raw = np.zeros((map_res, map_res))
-        
-        # Build the occupancy and eeg maps for the current time chunk
-        for j in range(start_idx, end_idx):
-            # Grab the row and column where the mice is based on timestamp
-            row_index = np.abs(row_values - float(pos_x[j])).argmin()
-            column_index = np.abs(column_values - float(pos_y[j])).argmin()
-            
-            # Encode the power of the band into whatever bins have been visited
-            eeg_map_raw[row_index][column_index] += chunk_pows_perBand[freq_range][np.abs(time_vec - float(pos_t[j])).argmin()][0]
-            # Encode the occupancy based on whatever bins have been visited
-            occ_map_raw[row_index][column_index] += occ_fs
-            
-        # Normalize the maps using the scaling factors
-        eeg_map_normalized = eeg_map_raw / (scaling_factor_perBand[freq_range])
-        occ_map_normalized = occ_map_raw / occ_scaling_factor
+        m = ok & (chunk_of == i)
+        tot = np.zeros((map_res, map_res)); cnt = np.zeros((map_res, map_res))
+        np.add.at(tot, (rows[m], cols[m]), frame_power[m])
+        np.add.at(cnt, (rows[m], cols[m]), 1)
+        # smooth numerator and occupancy separately, then divide (as for firing-rate maps), so that
+        # unvisited zero pixels do not dilute isolated visited ones
+        tot_s = cv2.filter2D(tot, -1, kernel); cnt_s = cv2.filter2D(cnt, -1, kernel)
+        fmap = np.divide(tot_s, cnt_s, out=np.zeros_like(tot_s), where=cnt_s > 1e-3 * max(cnt_s.max(), 1e-12))
+        sm = np.rot90(fmap)
+        vmax = max(vmax, float(sm.max()))
+        maps.append(sm)
+    return [mp / vmax if vmax > 0 else mp for mp in maps]
 
-        # Compute the frequency map by dividing the eeg map with the occupancy map.
-        # This follows the same compute principle as a neural ratemap. Regions of high 
-        # eeg activity and low occupancy will encode as significant activity.
-        fMap = np.divide(
-            eeg_map_normalized,
-            occ_map_normalized,
-            out=np.zeros_like(eeg_map_normalized),
-            where=occ_map_normalized != 0,
-        )
-        # Replace any Nans with zero in case zero divide is encountered
-        fMap[np.isnan(fMap)] = 0
-        # Rotate and smooth the map
-        fMap_smoothed = np.rot90(cv2.filter2D(fMap,-1,kernel))
-        
-        # Keep track of the largest value encountered in the sequence of smoothed maps
-        if max(fMap_smoothed.flatten()) > maximum_value:
-            maximum_value = max(fMap_smoothed.flatten())
-        
-        maps[index] = fMap_smoothed
 
-        index+=1
-    
-    # Finally, divide all the maps by the largest value encountered. This ensures that 
-    # all the maps scale between 0 and 1, which is needed for plt.imshow function later on.
-    # This scaling preserves the relative relationships within each map, while
-    # also normalizing the maps relative to eachother. (i.e we can deduce differences in
-    # frequency strengh between the maps by comparing their brightness's to eachother.) 
-    for i in range(len(maps)): 
-        smoothed_and_normalized_map = (maps[i] / maximum_value)
-        smoothed_and_normalized_map = cv2.resize(smoothed_and_normalized_map, dsize=(x_resize, y_resize), interpolation=cv2.INTER_CUBIC)
-        rgba = np.uint8(cm.jet(smoothed_and_normalized_map) * 255)
+def compute_freq_map(self, freq_range: str, pos_x: np.ndarray, pos_y: np.ndarray, pos_t: np.ndarray,
+                     fs: int, chunks: list, chunk_size: int, **kwargs) -> list:
+    """
+    Per-chunk frequency maps of one band as QPixmaps (see compute_freq_map_arrays).
+
+    Kwargs: seg_t, seg_pows (segment_band_powers output; required), seg_valid (speed gate per
+    segment), extent (map range; default the range of pos_x/pos_y).
+    """
+    seg_t, seg_pows = kwargs.get('seg_t'), kwargs.get('seg_pows')
+    if seg_t is None or seg_pows is None:
+        raise ValueError("compute_freq_map needs seg_t and seg_pows (segment_band_powers output)")
+    map_res = 100
+    arrays = compute_freq_map_arrays(freq_range, pos_x, pos_y, pos_t, len(chunks), chunk_size, seg_t, seg_pows,
+                                     seg_valid=kwargs.get('seg_valid'), map_res=map_res,
+                                     extent=kwargs.get('extent'))
+    min_x, max_x, min_y, max_y = kwargs.get('extent') or (np.min(pos_x), np.max(pos_x), np.min(pos_y), np.max(pos_y))
+    width, height = abs(max_x - min_x), abs(max_y - min_y)
+    ratio = (width / height) if (width and height) else 1.0
+    x_resize = int(np.ceil(map_res * ratio)) if ratio > 1 else map_res
+    y_resize = int(np.ceil(map_res / ratio)) if ratio < 1 else map_res
+    maps = []
+    for arr in arrays:
+        img = cv2.resize(arr, dsize=(x_resize, y_resize), interpolation=cv2.INTER_CUBIC)
+        rgba = np.uint8(cm.jet(img) * 255)
         h, w, _ = rgba.shape
-        qimage = QImage(rgba.data, w, h, 4 * w, QImage.Format_RGBA8888)
-        maps[i] = QPixmap.fromImage(qimage)
-        
+        maps.append(QPixmap.fromImage(QImage(rgba.data, w, h, 4 * w, QImage.Format_RGBA8888).copy()))
     return maps
     
 # =========================================================================== #

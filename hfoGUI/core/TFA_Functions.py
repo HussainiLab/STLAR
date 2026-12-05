@@ -66,7 +66,7 @@ def s_transform(timeseries, minfreq, maxfreq, sample_rate, output_Fs, removeedge
 
     nyquist = Fs / 2
     '''
-    if minfreq < 0 | minfreq > nyquist:
+    if minfreq < 0 or minfreq > nyquist:   # was `minfreq < 0 | minfreq > nyquist` (never true; TypeError for floats)
         # maximum frequency you can obtain is Nyquist frequency ()
         minfreq = 0
         print('Minfreq < 0 or > Nyquist, setting value to 0')
@@ -302,7 +302,7 @@ def stran_psd(h, Fs, minfreq=0, maxfreq=600, output_Fs=1):
     # f = stransform(h)
     # return f
 
-    if minfreq < 0 | minfreq > nyquist:
+    if minfreq < 0 or minfreq > nyquist:   # was `minfreq < 0 | minfreq > nyquist` (never true; TypeError for floats)
         # maximum frequency you can obtain is Nyquist frequency ()
         minfreq = 0
         print('Minfreq < 0 or > Nyquist, setting value to 0')
@@ -318,7 +318,8 @@ def stran_psd(h, Fs, minfreq=0, maxfreq=600, output_Fs=1):
         maxfreq = temp_value
         temp_value = None
 
-    f = np.arange(0, ST.shape[0]) / (ST.shape[0] - 1) * nyquist
+    n_samples = np.asarray(h).size
+    f = np.arange(0, ST.shape[0]) * Fs / n_samples   # row k of stransform is frequency k/n cycles/sample (exact for odd n too)
     desired_frequency_indices = np.where((f >= minfreq) & (f <= maxfreq))
     f = f[desired_frequency_indices]
     # maxfreq_index = np.round(nyquist_index * (maxfreq/nyquist_index))

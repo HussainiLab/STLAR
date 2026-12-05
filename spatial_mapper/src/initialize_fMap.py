@@ -290,9 +290,9 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
     for key, value in freq_ranges.items():
         print(f"  → Computing {key} frequency maps...")
         self.signals.text_progress.emit("Computing mapping for " + key )
-        maps = compute_freq_map(self, key, new_pos_x, new_pos_y, new_pos_t, fs, chunks, chunk_size, 
-                                scaling_factor_perBand=scaling_factor_perBand, 
-                                chunk_pows_perBand=chunk_pows_perBand)
+        maps = compute_freq_map(self, key, pos_x, pos_y, pos_t, fs, chunks, chunk_size,
+                                seg_t=seg_t, seg_pows=seg_pows, seg_valid=seg_valid,
+                                extent=(np.min(pos_x), np.max(pos_x), np.min(pos_y), np.max(pos_y)))
         # Store maps using freq band name as keys
         freq_maps[key] = maps
         progress_indicator += 1
