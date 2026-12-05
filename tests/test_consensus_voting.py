@@ -9,7 +9,6 @@ import warnings
 import numpy as np
 import pytest
 
-from hfoGUI.core import Detector
 from hfoGUI.core.Detector import _vote_consensus, consensus_detect_events
 
 
@@ -32,7 +31,10 @@ def test_vote_counts_distinct_detectors(strategy, expected):
 def test_failing_detector_warns(monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("bad parameters")
-    monkeypatch.setattr(Detector, "ste_detect_events", boom)
+    # patch the namespace consensus_detect_events actually uses: `stlar.core.Detector` imports load a
+    # second copy of the module and rebind hfoGUI.core.Detector to it, so setattr on the package
+    # attribute can hit the wrong copy depending on test order
+    monkeypatch.setitem(consensus_detect_events.__globals__, "ste_detect_events", boom)
     x = np.random.default_rng(0).standard_normal(4800 * 5)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
