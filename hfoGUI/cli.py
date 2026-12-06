@@ -219,6 +219,9 @@ def _process_mni_file(data_path: Path, set_path: Optional[Path], args: argparse.
         'baseline_window': float(args.baseline_window),
         'threshold_percentile': float(args.threshold_percentile),
         'min_freq': float(args.min_freq) if args.min_freq else 80.0,
+        # upper band edge (2026-12 fix: was not exposed, so MNI 'ripple' runs were high-pass from min_freq
+        # and included the fast-ripple band; consensus-batch already passed max_freq)
+        'max_freq': float(args.max_freq) if getattr(args, 'max_freq', None) else None,
     }
 
     events = mni_detect_events(raw_data, Fs, **params)
@@ -460,6 +463,7 @@ def build_parser() -> argparse.ArgumentParser:
     mni.add_argument('--baseline-window', type=float, default=2.0, help='Accepted but currently UNUSED (MNI threshold is a global percentile of 20-ms RMS)')
     mni.add_argument('--threshold-percentile', type=float, default=95.0, help='Threshold percentile')
     mni.add_argument('--min-freq', type=float, help='Min frequency (Hz)')
+    mni.add_argument('--max-freq', type=float, help='Max frequency (Hz); default: no upper edge (high-pass at --min-freq)')
     mni.add_argument('--skip-bits2uv', action='store_true', help='Skip bits-to-uV conversion')
     mni.add_argument('-v', '--verbose', action='store_true', help='Verbose logging')
 
