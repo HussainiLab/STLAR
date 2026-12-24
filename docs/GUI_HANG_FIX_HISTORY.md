@@ -1,6 +1,6 @@
 # GUI hang on `.set` load — history
 
-Moved here from ConSort's `CLAUDE.md` (where it had been added by mistake) on 2026-12-11.
+Moved here from the ConSort repository (where it had been added by mistake) on 2026-12-11.
 
 ## Symptom
 
