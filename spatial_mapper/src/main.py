@@ -67,6 +67,7 @@ from matplotlib.figure import Figure
 from core.data_loaders import grab_position_data, grab_lfp
 from core.processors.Tint_Matlab import speed2D
 from core.processors.spectral_functions import (
+    FREQ_RANGES, speed_gate_requested,
     speed_bins,
     finite_band_percentages,
     export_binned_analysis_to_csv as _export_binned_analysis_to_csv,
@@ -75,7 +76,7 @@ from core.processors.spectral_functions import (
     visualize_binned_occupancy_and_dominant
 )
 from core.worker_thread import WorkerSignals
-from PyQt5.QtGui import QPixmap, QFont, QImage, QPainter
+from PyQt5.QtGui import QPixmap, QFont, QImage, QPainter, QColor
 from PyQt5.QtCore import Qt, QSize, QThread, pyqtSignal, QTimer
 from PyQt5.QtWidgets import *
 from core.worker_thread.Worker import Worker
@@ -160,6 +161,23 @@ def ppm_description(ppm):
 def session_key(path):
     """Recording a file belongs to (same folder and base name: .egf, .egf2, .pos ...), or None."""
     return os.path.normcase(os.path.abspath(os.path.splitext(path)[0])) if path else None
+
+
+def no_data_reason(chunk, tracking_data, speed_gate=None):
+    """Why a chunk has no band power (spatial maps and binned analysis use 1-s pieces of LFP; with a speed filter only
+    pieces in which every tracked frame passes)."""
+    gated = speed_gate is not None and speed_gate_requested(*speed_gate)
+    speeds = f"{speed_gate[0]:g}-{speed_gate[1]:g} cm/s" if gated else ''
+    times = [np.asarray(t, dtype=float) for t in tracking_data[2]] if tracking_data and len(tracking_data) > 2 else []
+    frames = len(times[chunk]) if chunk < len(times) else 0
+    if not gated:
+        return "No data: no usable tracking in this chunk." if not frames else "No data in this chunk."
+    if not frames:
+        return f"No data: no tracking in this chunk passes the speed filter ({speeds})."
+    steps = np.concatenate([np.diff(t) for t in times if len(t) > 1] or [np.zeros(0)])
+    seconds = frames * float(np.median(steps)) if len(steps) else 0
+    return (f"No data: in this chunk the animal's speed was {speeds} for only {seconds:.0f} s in total, and never long "
+            f"enough at a stretch (at least 1 s is needed). Use a longer chunk or a wider speed filter.")
 
 
 def rendered_setting(window, name):
@@ -681,6 +699,13 @@ class BinnedAnalysisWindow(QDialog):
         
         main_layout.addLayout(control_layout)
         
+        # Says why the plots of a chunk are empty
+        self.no_data_label = QLabel()
+        self.no_data_label.setWordWrap(True)
+        self.no_data_label.setStyleSheet("color: #B00020; font-weight: bold;")
+        self.no_data_label.hide()
+        main_layout.addWidget(self.no_data_label)
+        
         # Display areas with scroll
         display_layout = QHBoxLayout()
         
@@ -777,6 +802,11 @@ class BinnedAnalysisWindow(QDialog):
         if self.binned_data is None:
             return
         
+        empty = not any(np.isfinite(power[..., self.current_chunk]).any()
+                        for power in self.binned_data['bin_power_timeseries'].values())
+        self.no_data_label.setText(no_data_reason(self.current_chunk, self.tracking_data,
+                                                  self.binned_data.get('speed_gate')) if empty else '')
+        self.no_data_label.setVisible(empty)
         try:
             # Render frequency band power heatmap in memory
             if self.binned_data.get('type') == 'polar':
@@ -1449,7 +1479,7 @@ class MplCanvas(FigureCanvasQTAgg):
     '''
 
     def __init__(self, parent=None, width=5, height=4, dpi=100):
-        fig = Figure(figsize=(width, height), dpi=dpi)
+        fig = Figure(figsize=(width, height), dpi=dpi, layout='constrained')     # keeps the axis labels inside
         self.axes = fig.add_subplot(111)
         super(MplCanvas, self).__init__(fig)
 
@@ -1607,6 +1637,7 @@ class frequencyPlotWindow(QWidget):
         self.scene = QGraphicsScene(self)
         self.view = QGraphicsView(self.scene)
         self.imageMapper = QGraphicsPixmapItem()
+        self.imageMapper.setTransformationMode(Qt.SmoothTransformation)
         self.scene.addItem(self.imageMapper)
         self.view.centerOn(self.imageMapper)
         self.view.scale(3,3)
@@ -1621,7 +1652,9 @@ class frequencyPlotWindow(QWidget):
         speed_Label.setText("Speed filter (optional)")
         window_Label.setText("Window type")
         session_Label.setText("Current session")
-        self.frequencyViewer_Label.setText("Frequency map")
+        low, high = FREQ_RANGES[self.frequencyBand]
+        self.frequencyViewer_Label.setText(f"Frequency map<br><span style='font-size:12pt'>{self.frequencyBand} "
+                                           f"({low}-{high} Hz)</span>")
         self.graph_Label.setText("Power spectrum graph")
         self.tracking_Label.setText("Animal tracking")
         self.tracking_Label.setWordWrap(True)      # its second line names the arena shape and must not widen the window
@@ -1712,7 +1745,14 @@ class frequencyPlotWindow(QWidget):
         self.layout.addWidget(timeSlider_Label, 8, 0)
         
         slider_layout = QHBoxLayout()
+        self.prev_chunk_btn, self.next_chunk_btn = QPushButton("←", self), QPushButton("→", self)
+        for button, step in ((self.prev_chunk_btn, -1), (self.next_chunk_btn, 1)):
+            button.setFixedWidth(36)
+            button.setToolTip("Previous chunk" if step < 0 else "Next chunk")
+            button.clicked.connect(partial(self.stepChunk, step))
+        slider_layout.addWidget(self.prev_chunk_btn)
         slider_layout.addWidget(self.slider)
+        slider_layout.addWidget(self.next_chunk_btn)
         slider_layout.addWidget(self.full_duration_btn)
         self.layout.addLayout(slider_layout, 8, 1, 1, 2)
         
@@ -1997,42 +2037,6 @@ class frequencyPlotWindow(QWidget):
         return True
     # ------------------------------------------- #
     
-    def updatePowerDisplay(self, chunk_index):
-        '''
-            Update the power label to show all frequency bands and their 
-            percentages for the current time chunk.
-        '''
-        if self.chunk_powers_data is None:
-            return
-        
-        # Define frequency bands in order
-        freq_bands = ['Delta', 'Theta', 'Beta', 'Low Gamma', 'High Gamma', 'Ripple', 'Fast Ripple']
-        
-        # Calculate total power across all bands for this chunk
-        total_power = 0
-        band_powers = {}
-        for band in freq_bands:
-            if band in self.chunk_powers_data and chunk_index < len(self.chunk_powers_data[band]):
-                band_powers[band] = self.chunk_powers_data[band][chunk_index][0]
-                total_power += band_powers[band]
-        
-        # Build the display text with all bands and their percentages
-        if total_power > 0:
-            display_text = "<b>Power Distribution:</b><br>"
-            for band in freq_bands:
-                if band in band_powers:
-                    percentage = (band_powers[band] / total_power) * 100
-                    # Highlight the currently selected band
-                    if band == self.frequencyBand:
-                        display_text += f"<b>\u2192 {band}: {percentage:.2f}%</b><br>"
-                    else:
-                        display_text += f"&nbsp;&nbsp;&nbsp;{band}: {percentage:.2f}%<br>"
-            self.power_Label.setHtml(display_text)
-        else:
-            self.power_Label.setPlainText("No data available")
-
-    # ------------------------------------------- #
-
     def updateBrowseButtonStyle(self):
         '''Set Browse button red when no EEG/EGF is selected.'''
         if getattr(self, 'browse_button', None) is None:
@@ -2510,35 +2514,6 @@ class frequencyPlotWindow(QWidget):
             self.graph_Label.show()
             self.plot_flag = True
             self.graph_mode_button.setText("Frequency image mode")
-            # Only show the graph if there is something to plot
-            if self.chunk_index != None and self.plot_data is not None:
-                freq, pdf = self.plot_data[self.chunk_index][0]
-                
-                # Plot with modern styling
-                self.graph_canvas.axes.plot(freq, pdf, linewidth=2, color='#2E86AB', alpha=0.9)
-                self.graph_canvas.axes.fill_between(freq, pdf, alpha=0.3, color='#2E86AB')
-                
-                # Add frequency band shading with ranges in labels
-                freq_bands = {
-                    'Delta (1-3 Hz)': (1, 3, '#FF6B6B'),
-                    'Theta (4-12 Hz)': (4, 12, '#4ECDC4'),
-                    'Beta (13-20 Hz)': (13, 20, '#95E1D3'),
-                    'Low Gamma (35-55 Hz)': (35, 55, '#F38181'),
-                    'High Gamma (65-120 Hz)': (65, 120, '#AA96DA'),
-                    'Ripple (80-250 Hz)': (80, 250, '#FCBAD3'),
-                    'Fast Ripple (250-500 Hz)': (250, 500, '#A8D8EA')
-                }
-                for band_label, (low, high, color) in freq_bands.items():
-                    self.graph_canvas.axes.axvspan(low, high, alpha=0.1, color=color, label=band_label)
-                
-                # Styling
-                self.graph_canvas.axes.set_xlabel('Frequency (Hz)', fontsize=11, fontweight='bold')
-                self.graph_canvas.axes.set_ylabel('Power Spectral Density (µV²/Hz)', fontsize=11, fontweight='bold')
-                self.graph_canvas.axes.grid(True, alpha=0.3, linestyle='--', linewidth=0.5)
-                self.graph_canvas.axes.set_facecolor('#F8F9FA')
-                self.graph_canvas.axes.spines['top'].set_visible(False)
-                self.graph_canvas.axes.spines['right'].set_visible(False)
-                self.graph_canvas.axes.legend(loc='upper right', fontsize=7, framealpha=0.9)
         # Else show freq map
         else:
             self.view.show()
@@ -2547,6 +2522,9 @@ class frequencyPlotWindow(QWidget):
             self.frequencyViewer_Label.show()
             self.plot_flag = False
             self.graph_mode_button.setText("Graph mode")
+        # Draw the current chunk (or the full duration): the slider may have moved in the other mode
+        if self.chunk_index is not None and self.images is not None:
+            self.sliderChanged(self.chunk_index)
         
     # ------------------------------------------- #  
     
@@ -2575,8 +2553,10 @@ class frequencyPlotWindow(QWidget):
         band_powers = {}
         for band in freq_bands:
             if band in self.chunk_powers_data and chunk_index < len(self.chunk_powers_data[band]):
-                band_powers[band] = self.chunk_powers_data[band][chunk_index][0]
-                total_power += band_powers[band]
+                power = float(self.chunk_powers_data[band][chunk_index][0])
+                if np.isfinite(power):          # an .eeg file has no ripple bands: show the others
+                    band_powers[band] = power
+                    total_power += power
         
         # Build the display text with all bands, ranges, and their percentages
         if total_power > 0:
@@ -2588,8 +2568,28 @@ class frequencyPlotWindow(QWidget):
                     display_text += f"{band} ({freq_range}): {percentage:.2f}%<br>"
             self.power_Label.setHtml(display_text)
         else:
-            self.power_Label.setPlainText("No data available")
+            self.power_Label.setPlainText(no_data_reason(chunk_index, self.tracking_data, self._speed_gate()))
     
+    # ------------------------------------------- #
+
+    def _speed_gate(self):
+        '''(low, high) of the result on display, or None'''
+        gate = (rendered_setting(self, 'speed_lowerbound'), rendered_setting(self, 'speed_upperbound'))
+        return None if None in gate else gate
+
+    def _chunk_has_power(self, chunk):
+        return self.chunk_powers_data is None or any(
+            chunk < len(v) and np.isfinite(float(v[chunk][0])) for v in self.chunk_powers_data.values())
+
+    def _blank_map(self, pixmap):
+        '''Grey map in the shape of the arena, for a chunk without data (all blue looked like low power)'''
+        blank = QPixmap(pixmap)
+        painter = QPainter(blank)
+        painter.setCompositionMode(QPainter.CompositionMode_SourceIn)
+        painter.fillRect(blank.rect(), QColor(UNVISITED_COLOR))
+        painter.end()
+        return blank
+
     # ------------------------------------------- #
     
     def updatePowerDisplayFull(self):
@@ -2611,10 +2611,12 @@ class frequencyPlotWindow(QWidget):
         
         for band in freq_bands:
             if band in self.chunk_powers_data:
-                vals = [x[0] for x in self.chunk_powers_data[band]]
-                s = sum(vals)
-                band_powers[band] = s
-                total_power += s
+                # chunks without data (NaN: nothing passed the speed filter) are left out; one of them made the whole
+                # recording 'No data available'
+                vals = np.array([float(x[0]) for x in self.chunk_powers_data[band]])
+                if np.isfinite(vals).any():
+                    band_powers[band] = float(vals[np.isfinite(vals)].sum())
+                    total_power += band_powers[band]
         
         if total_power > 0:
             display_text = "<b>Full Duration Power Distribution:</b><br>"
@@ -2625,7 +2627,7 @@ class frequencyPlotWindow(QWidget):
                     display_text += f"{band} ({freq_range}): {percentage:.2f}%<br>"
             self.power_Label.setHtml(display_text)
         else:
-            self.power_Label.setPlainText("No data available")
+            self.power_Label.setPlainText("No data: nothing in this recording passes the speed filter for at least 1 s.")
 
     # ------------------------------------------- #
     
@@ -2648,13 +2650,10 @@ class frequencyPlotWindow(QWidget):
                 self.graph_canvas.axes.cla()
                 
                 if is_full:
-                    # Average PSD across all chunks
-                    all_pdfs = []
-                    freq = None
-                    for chunk in self.plot_data:
-                        f, p = chunk[0]
-                        if freq is None: freq = f
-                        all_pdfs.append(p)
+                    # Average PSD across all chunks of full length (a shorter last chunk has another frequency axis:
+                    # averaging it too raised an error that closed the program)
+                    freq = self.plot_data[0][0][0]
+                    all_pdfs = [chunk[0][1] for chunk in self.plot_data if len(chunk[0][0]) == len(freq)]
                     
                     if all_pdfs:
                         avg_pdf = np.mean(all_pdfs, axis=0)
@@ -2683,7 +2682,7 @@ class frequencyPlotWindow(QWidget):
                 
                 # Styling
                 self.graph_canvas.axes.set_xlabel('Frequency (Hz)', fontsize=11, fontweight='bold')
-                self.graph_canvas.axes.set_ylabel('Power Spectral Density (µV²/Hz)', fontsize=11, fontweight='bold')
+                self.graph_canvas.axes.set_ylabel('PSD (µV²/Hz)', fontsize=11, fontweight='bold')
                 self.graph_canvas.axes.grid(True, alpha=0.3, linestyle='--', linewidth=0.5)
                 self.graph_canvas.axes.set_facecolor('#F8F9FA')
                 self.graph_canvas.axes.spines['top'].set_visible(False)
@@ -2699,7 +2698,8 @@ class frequencyPlotWindow(QWidget):
                 avg_pixmap = self._calculate_average_pixmap(self.images)
                 self.imageMapper.setPixmap(avg_pixmap)
             else:
-                self.imageMapper.setPixmap(self.images[value])
+                self.imageMapper.setPixmap(self.images[value] if self._chunk_has_power(value)
+                                           else self._blank_map(self.images[value]))
         
         if self.tracking_data is not None:
             self.tracking_canvas.axes.cla()
@@ -2788,8 +2788,13 @@ class frequencyPlotWindow(QWidget):
     def toggleFullDuration(self):
         '''Toggle between chunk view and full duration view'''
         is_full = self.full_duration_btn.isChecked()
-        self.slider.setEnabled(not is_full)
+        for widget in (self.slider, self.prev_chunk_btn, self.next_chunk_btn):
+            widget.setEnabled(not is_full)
         self.sliderChanged(self.slider.value())
+
+    def stepChunk(self, step, *args):
+        '''Arrow buttons: previous / next chunk (the slider stops at both ends)'''
+        self.slider.setValue(self.slider.value() + step)
 
     def _draw_tracking_bins(self, ax):
         '''Draw spatial bins (polar or grid) on the tracking plot'''
@@ -3390,6 +3395,7 @@ class frequencyPlotWindow(QWidget):
         self.slider.setMinimum(0)
         self.slider.setMaximum( len(self.images)-1 )
         self.slider.setSingleStep(1)
+        self.slider.setPageStep(1)
         
         # Show the first chunk: map, tracking, power and the "Chunk 1/N (0-30s)" label (they kept the previous
         # result until the slider was moved)

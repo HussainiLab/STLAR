@@ -213,13 +213,33 @@ def compute_freq_map_arrays(freq_range, pos_x, pos_y, pos_t, n_chunks, chunk_siz
     return [mp / vmax if vmax > 0 else mp for mp in maps]
 
 
+def round_map_extent(extent, pos_x, pos_y):
+    """Extent of a round map that holds the whole path. The circle drawn through the ends of the trajectory range
+    leaves out positions near the diagonals (often several percent of the frames), so it is widened to hold 99.9 %."""
+    x, y = np.asarray(pos_x, dtype=float).ravel(), np.asarray(pos_y, dtype=float).ravel()
+    min_x, max_x, min_y, max_y = extent
+    cx, cy, half_x, half_y = (min_x + max_x) / 2, (min_y + max_y) / 2, (max_x - min_x) / 2, (max_y - min_y) / 2
+    if not (len(x) and half_x > 0 and half_y > 0):
+        return extent
+    scale = max(1.0, float(np.percentile(np.hypot((x - cx) / half_x, (y - cy) / half_y), 99.9)))
+    return cx - scale * half_x, cx + scale * half_x, cy - scale * half_y, cy + scale * half_y
+
+
+def round_mask(height, width):
+    """Opacity (0-255) of a height x width map of a round arena: the inscribed ellipse, with a soft edge."""
+    rows, cols = np.mgrid[:height, :width]
+    r = np.hypot((cols + .5) / width * 2 - 1, (rows + .5) / height * 2 - 1)
+    return np.uint8(np.clip((1 - r) * min(height, width) / 2 + .5, 0, 1) * 255)
+
+
 def compute_freq_map(self, freq_range: str, pos_x: np.ndarray, pos_y: np.ndarray, pos_t: np.ndarray,
                      fs: int, chunks: list, chunk_size: int, **kwargs) -> list:
     """
     Per-chunk frequency maps of one band as QPixmaps (see compute_freq_map_arrays).
 
     Kwargs: seg_t, seg_pows (segment_band_powers output; required), seg_valid (speed gate per
-    segment), extent (map range; default the range of pos_x/pos_y).
+    segment), extent (map range; default the range of pos_x/pos_y), round_arena (True: the map is transparent
+    outside the circle / ellipse that fills the extent).
     """
     seg_t, seg_pows = kwargs.get('seg_t'), kwargs.get('seg_pows')
     if seg_t is None or seg_pows is None:
@@ -238,6 +258,8 @@ def compute_freq_map(self, freq_range: str, pos_x: np.ndarray, pos_y: np.ndarray
         img = cv2.resize(arr, dsize=(x_resize, y_resize), interpolation=cv2.INTER_CUBIC)
         rgba = np.uint8(cm.jet(img) * 255)
         h, w, _ = rgba.shape
+        if kwargs.get('round_arena'):
+            rgba[..., 3] = round_mask(h, w)
         maps.append(QPixmap.fromImage(QImage(rgba.data, w, h, 4 * w, QImage.Format_RGBA8888).copy()))
     return maps
     

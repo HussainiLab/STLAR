@@ -343,6 +343,13 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
     # Progress indicator communicated to the main UI for progress bar
     progress_indicator = 0
 
+    # Extent of the maps; the map of a round arena is round, like the tracking plot
+    map_extent = (geometry.extent() if geometry is not None else
+                  (np.min(pos_x), np.max(pos_x), np.min(pos_y), np.max(pos_y)))
+    round_arena = "Circle" in arena_shape or "Ellipse" in arena_shape
+    if round_arena and geometry is None:
+        map_extent = round_map_extent(map_extent, pos_x, pos_y)
+
     # Compute freq maps
     freq_maps = dict()
     for key, value in freq_ranges.items():
@@ -350,8 +357,7 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
         self.signals.text_progress.emit("Computing mapping for " + key )
         maps = compute_freq_map(self, key, pos_x, pos_y, pos_t, fs, chunks, chunk_size,
                                 seg_t=seg_t, seg_pows=seg_pows, seg_valid=seg_valid,
-                                extent=(geometry.extent() if geometry is not None else
-                                        (np.min(pos_x), np.max(pos_x), np.min(pos_y), np.max(pos_y))))
+                                extent=map_extent, round_arena=round_arena)
         # Store maps using freq band name as keys
         freq_maps[key] = maps
         progress_indicator += 1
