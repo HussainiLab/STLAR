@@ -60,13 +60,13 @@ def s_transform(timeseries, minfreq, maxfreq, sample_rate, output_Fs, removeedge
 
     """
 
-    timeseries = timeseries.astype(np.float64)
+    timeseries = np.array(timeseries, dtype=float)
 
     Fs = 1 / sample_rate
 
     nyquist = Fs / 2
     '''
-    if minfreq < 0 | minfreq > nyquist:
+    if minfreq < 0 or minfreq > nyquist:   # was `minfreq < 0 | minfreq > nyquist` (never true; TypeError for floats)
         # maximum frequency you can obtain is Nyquist frequency ()
         minfreq = 0
         print('Minfreq < 0 or > Nyquist, setting value to 0')
@@ -153,14 +153,14 @@ def strans(timeseries, minfreq, maxfreq, sample_rate, output_Fs, removeedge,
         ts_spe = np.fft.fft(np.real(timeseries))
         # print(ts_spe)
         h = np.vstack((1,
-                       2. * np.ones((int(np.fix((n - 1) / 2)), 1)),
+                       2. * np.ones((int(np.trunc((n - 1) / 2)), 1)),
                        np.ones((1 - np.mod(n, 2), 1)),
-                       np.zeros((int(np.fix((n - 1) / 2)), 1))
+                       np.zeros((int(np.trunc((n - 1) / 2)), 1))
                        ))
         # h = np.asarray(h, dtype=np.complex)
         # element-wise multiplication does not work like it does in matlab for
         # complex numbers and real numbers
-        ts_spe = np.asarray(ts_spe, dtype=np.complex)
+        ts_spe = np.asarray(ts_spe, dtype=np.complex128)
         ts_spe[:] = np.multiply(ts_spe, h.flatten())
         timeseries = np.fft.ifft(ts_spe)
 
@@ -184,7 +184,7 @@ def strans(timeseries, minfreq, maxfreq, sample_rate, output_Fs, removeedge,
 
     freq_array = np.arange(output_Fs, (maxfreq - minfreq), output_Fs)
 
-    st_output = np.asarray(st_output, dtype=np.complex)
+    st_output = np.asarray(st_output, dtype=np.complex128)
     for freq in freq_array:
         # print(freq)
         st_output[int(freq / output_Fs), :] = np.fft.ifft(
@@ -234,7 +234,7 @@ def stransform(h, Fs):
     # n_half = num_voices
 
 
-    n_half = np.fix(n / 2)
+    n_half = np.trunc(n / 2)   # np.fix: deprecated in numpy 2.5 (same result)
 
     n_half = int(n_half)
 
@@ -263,11 +263,11 @@ def stransform(h, Fs):
     )  # n_half x len(f)
 
     G = np.exp((-W ** 2) / 2)  # Gaussian in freq domain
-    G = np.asarray(G, dtype=np.complex)  # n_half x len(f)
+    G = np.asarray(G, dtype=np.complex128)  # n_half x len(f)
 
     # Compute Toeplitz matrix with the shifted fft(h)
 
-    HW = scipy.linalg.toeplitz(Hft[0, :n_half + 1].T, np.conj(Hft))  # n_half + 1 x len(h)
+    HW = scipy.linalg.toeplitz(np.ravel(Hft[0, :n_half + 1].T), np.ravel(np.conj(Hft)))  # n_half + 1 x len(h)
     # HW = scipy.linalg.toeplitz(Hft[0,:n_half+1].T, Hft)
 
     # exclude the first row, corresponding to zero frequency
@@ -302,7 +302,7 @@ def stran_psd(h, Fs, minfreq=0, maxfreq=600, output_Fs=1):
     # f = stransform(h)
     # return f
 
-    if minfreq < 0 | minfreq > nyquist:
+    if minfreq < 0 or minfreq > nyquist:   # was `minfreq < 0 | minfreq > nyquist` (never true; TypeError for floats)
         # maximum frequency you can obtain is Nyquist frequency ()
         minfreq = 0
         print('Minfreq < 0 or > Nyquist, setting value to 0')
@@ -318,7 +318,8 @@ def stran_psd(h, Fs, minfreq=0, maxfreq=600, output_Fs=1):
         maxfreq = temp_value
         temp_value = None
 
-    f = np.arange(0, ST.shape[0]) / (ST.shape[0] - 1) * nyquist
+    n_samples = np.asarray(h).size
+    f = np.arange(0, ST.shape[0]) * Fs / n_samples   # row k of stransform is frequency k/n cycles/sample (exact for odd n too)
     desired_frequency_indices = np.where((f >= minfreq) & (f <= maxfreq))
     f = f[desired_frequency_indices]
     # maxfreq_index = np.round(nyquist_index * (maxfreq/nyquist_index))
@@ -329,7 +330,9 @@ def stran_psd(h, Fs, minfreq=0, maxfreq=600, output_Fs=1):
     power = np.abs(ST)
 
     # normalize phase estimates to one length
-    nST = np.divide(ST, power)
+    # Add small epsilon to avoid division by zero
+    epsilon = np.finfo(float).eps
+    nST = np.divide(ST, power + epsilon)
     phase = np.angle(nST)
 
     return power, phase, f

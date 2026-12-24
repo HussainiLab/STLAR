@@ -1,0 +1,95 @@
+[build-system]
+requires = ["setuptools>=65.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stlar"
+version = "1.0"
+description = "STLAR - unified spatio-temporal LFP analysis GUI."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+    {name = "Geoffrey Barrett"},
+    {name = "Srujan Vajram"},
+    {name = "HussainiLab", email = "lab.ephys@gmail.com"}
+]
+license = {text = "GPL-3.0"}
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "Operating System :: OS Independent",
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+keywords = ["HFO", "LFP", "neuroscience", "electrophysiology", "analysis"]
+dependencies = [
+    # every third-party module imported by stlar/, hfoGUI/ and spatial_mapper/src/ (torch/onnxruntime: [dl]).
+    # Lower bound = the version pinned in requirements.txt; upper bound = below the next release line after the
+    # newest version tested (clean env with the newest releases, 2026-12: full test suite + offscreen GUI). An
+    # unbounded install pulled matplotlib 3.11 (removed cm.get_cmap) and numpy 2.5 (removed np.trapz/np.in1d).
+    "PyQt5>=5.15.11,<5.16",
+    "pillow>=12.1,<14",
+    "numpy>=2.2.6,<2.6",
+    "pyqtgraph>=0.14,<0.15",
+    "scipy>=1.16.3,<1.19",
+    "matplotlib>=3.10.8,<3.12",
+    "pandas>=2.3.3,<3.2",
+    "pyfftw>=0.15.1,<0.16",
+    "opencv-python>=4.12.0.88,<5.2",
+    "openpyxl>=3.1.5,<3.2",
+    "tqdm>=4.67.1,<5",
+    "psutil>=7.2.1,<8",
+    "PeakUtils>=1.3.5,<1.4",
+    "scikit-learn>=1.9,<1.11",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "black>=23.0",
+    "pylint>=2.0",
+]
+# Deep learning (train-dl, export-dl to TorchScript, dl-batch, the GUI's DL detector/classifier)
+dl = [
+    # < 2.16: PyTorch 2.16 removed torch.jit (TorchScript), STLAR's model export and inference format
+    "torch>=2.5,<2.16",
+    "onnxruntime>=1.23,<1.33",
+]
+# Optional ONNX export (export-dl --onnx); TorchScript export needs only [dl]. Running an .onnx model needs
+# onnxruntime (in [dl]).
+onnx = [
+    "onnx>=1.24,<1.25",
+    "onnxscript>=0.7.2,<0.8",
+]
+
+[project.urls]
+Homepage = "https://github.com/HussainiLab/STLAR"
+Repository = "https://github.com/HussainiLab/STLAR.git"
+"Bug Tracker" = "https://github.com/HussainiLab/STLAR/issues"
+Documentation = "https://github.com/HussainiLab/STLAR/tree/main/docs"
+
+[project.scripts]
+stlar = "stlar.__main__:main"
+
+# Listing only the three top-level names shipped 7 .py files: a non-editable `pip install .` (or
+# git+https) had no hfoGUI.core, hfoGUI.dl_training or spatial_mapper. Find all subpackages,
+# including folders without __init__.py (namespace packages), e.g. hfoGUI/dl_training.
+[tool.setuptools.packages.find]
+include = ["stlar*", "hfoGUI*", "spatial_mapper*"]
+exclude = ["*.tests", "*.tests.*", "spatial_mapper.examples*"]
+namespaces = true
+
+[tool.black]
+line-length = 100
+target-version = ['py311', 'py312', 'py313']
+
+[tool.isort]
+profile = "black"
+line_length = 100
+
+[tool.pylint.messages_control]
+disable = ["C0111", "R0913", "R0914", "W0212"]

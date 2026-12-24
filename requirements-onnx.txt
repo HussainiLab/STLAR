@@ -1,0 +1,6 @@
+# Optional: ONNX export of trained DL models (export-dl --onnx). TorchScript export needs only requirements-dl.txt.
+# Install after requirements-dl.txt:  pip install -r requirements-onnx.txt
+# torch's ONNX exporter needs BOTH onnx and onnxscript (tested with torch 2.9.1 and 2.15.0). Running an exported .onnx
+# model (dl-batch --model-path model.onnx) needs onnxruntime, which is in requirements-dl.txt.
+onnx==1.24.0
+onnxscript==0.7.2

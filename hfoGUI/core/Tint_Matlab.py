@@ -1,7 +1,6 @@
 from __future__ import division, print_function
 import numpy as np
 import struct, os
-import numpy.matlib
 from scipy.io import savemat
 import mmap
 import contextlib
@@ -122,12 +121,44 @@ def get_setfile_parameter(parameter, set_filename):
                         return ' '.join(new_line[1:])
 
 
-def getpos(pos_fpath, arena, method='', flip_y=True):
-    """
+def _valid_ppm(value):
+    """value as float if it is a finite positive number, else None."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value if np.isfinite(value) and value > 0 else None
+
+
+def resolve_ppm(pos_fpath, custom_ppm=None):
+    """(pixels per metre, source) used for a .pos file: a value typed by the user always wins, else the header's
+    pixels_per_metre; (None, ...) if there is neither."""
+    if custom_ppm is not None:
+        return _valid_ppm(custom_ppm), 'typed'
+    ppm = None
+    try:
+        with open(pos_fpath, 'rb') as f:
+            for line in f:
+                if line.startswith(b'data_start'):
+                    break
+                if line.startswith(b'pixels_per_metre'):
+                    ppm = _valid_ppm(line.decode('latin-1')[len('pixels_per_metre'):])
+    except OSError:
+        pass
+    return ppm, '.pos header'
+
+
+def getpos(pos_fpath, arena, method='', flip_y=True, custom_ppm=None):
+    r"""
     getpos function:
     ---------------------------------------------
     variables:
     -pos_fpath: the full path (C:\example\session.pos)
+    -arena: the arena name
+    -method: optional method parameter
+    -flip_y: whether to flip y coordinates (default True)
+    -custom_ppm: pixels per metre typed by the user; always used when given. None -> the .pos header value
+    (the arena only sets the camera centre; before 2026-12-22 its constant replaced both)
 
     output:
     t: column numpy array of the time stamps
@@ -137,42 +168,43 @@ def getpos(pos_fpath, arena, method='', flip_y=True):
 
     with open(pos_fpath, 'rb+') as f:  # opening the .pos file
         headers = ''  # initializing the header string
+        ppm = None
         for line in f:  # reads line by line to read the header of the file
             # print(line)
             if 'data_start' in str(line):  # if it reads data_start that means the header has ended
                 headers += 'data_start'
                 break  # break out of for loop once header has finished
             elif 'duration' in str(line):
-                headers += line.decode(encoding='UTF-8')
+                headers += line.decode('latin-1')
             elif 'num_pos_samples' in str(line):
-                num_pos_samples = int(line.decode(encoding='UTF-8')[len('num_pos_samples '):])
-                headers += line.decode(encoding='UTF-8')
+                num_pos_samples = int(line.decode('latin-1')[len('num_pos_samples '):])
+                headers += line.decode('latin-1')
             elif 'bytes_per_timestamp' in str(line):
-                bytes_per_timestamp = int(line.decode(encoding='UTF-8')[len('bytes_per_timestamp '):])
-                headers += line.decode(encoding='UTF-8')
+                bytes_per_timestamp = int(line.decode('latin-1')[len('bytes_per_timestamp '):])
+                headers += line.decode('latin-1')
             elif 'bytes_per_coord' in str(line):
-                bytes_per_coord = int(line.decode(encoding='UTF-8')[len('bytes_per_coord '):])
-                headers += line.decode(encoding='UTF-8')
+                bytes_per_coord = int(line.decode('latin-1')[len('bytes_per_coord '):])
+                headers += line.decode('latin-1')
             elif 'timebase' in str(line):
-                timebase = (line.decode(encoding='UTF-8')[len('timebase '):]).split(' ')[0]
-                headers += line.decode(encoding='UTF-8')
+                timebase = (line.decode('latin-1')[len('timebase '):]).split(' ')[0]
+                headers += line.decode('latin-1')
             elif 'pixels_per_metre' in str(line):
-                ppm = float(line.decode(encoding='UTF-8')[len('pixels_per_metre '):])
-                headers += line.decode(encoding='UTF-8')
+                ppm = _valid_ppm(line.decode('latin-1')[len('pixels_per_metre '):])
+                headers += line.decode('latin-1')
             elif 'min_x' in str(line) and 'window' not in str(line):
-                min_x = int(line.decode(encoding='UTF-8')[len('min_x '):])
-                headers += line.decode(encoding='UTF-8')
+                min_x = int(line.decode('latin-1')[len('min_x '):])
+                headers += line.decode('latin-1')
             elif 'max_x' in str(line) and 'window' not in str(line):
-                max_x = int(line.decode(encoding='UTF-8')[len('max_x '):])
-                headers += line.decode(encoding='UTF-8')
+                max_x = int(line.decode('latin-1')[len('max_x '):])
+                headers += line.decode('latin-1')
             elif 'min_y' in str(line) and 'window' not in str(line):
-                min_y = int(line.decode(encoding='UTF-8')[len('min_y '):])
-                headers += line.decode(encoding='UTF-8')
+                min_y = int(line.decode('latin-1')[len('min_y '):])
+                headers += line.decode('latin-1')
             elif 'max_y' in str(line) and 'window' not in str(line):
-                max_y = int(line.decode(encoding='UTF-8')[len('max_y '):])
-                headers += line.decode(encoding='UTF-8')
+                max_y = int(line.decode('latin-1')[len('max_y '):])
+                headers += line.decode('latin-1')
             elif 'pos_format' in str(line):
-                headers += line.decode(encoding='UTF-8')
+                headers += line.decode('latin-1')
                 if 't,x1,y1,x2,y2,numpix1,numpix2' in str(line):
                     two_spot = True
                 else:
@@ -180,18 +212,19 @@ def getpos(pos_fpath, arena, method='', flip_y=True):
                     print('The position format is unrecognized!')
 
             elif 'sample_rate' in str(line):
-                sample_rate = float(line.decode(encoding='UTF-8').split(' ')[1])
-                headers += line.decode(encoding='UTF-8')
+                sample_rate = float(line.decode('latin-1').split(' ')[1])
+                headers += line.decode('latin-1')
 
             else:
-                headers += line.decode(encoding='UTF-8')
+                headers += line.decode('latin-1')
 
     if two_spot:
         '''Run when two spot mode is on, (one_spot has the same format so it will also run here)'''
         with open(pos_fpath, 'rb+') as f:
             '''get_pos for one_spot'''
             pos_data = f.read()  # all the position data values (including header)
-            pos_data = pos_data[len(headers):-12]  # removes the header values
+            _i = pos_data.find(b'data_start') + len('data_start'); _j = pos_data.find(b'\r\ndata_end', _i)
+            pos_data = pos_data[_i:(_j if _j >= 0 else len(pos_data))]  # locate data in the RAW bytes  # removes the header values
 
             byte_string = 'i8h'
 
@@ -209,7 +242,7 @@ def getpos(pos_fpath, arena, method='', flip_y=True):
         if method == 'raw':
             return x, y, t, sample_rate
 
-        t = np.divide(t, np.float(timebase))  # converting the frame number from Axona to the time value
+        t = t / float(timebase)      # frame number -> seconds
 
         # values that are NaN are set to 1023 in Axona's system, replace these values by NaN's
 
@@ -223,8 +256,13 @@ def getpos(pos_fpath, arena, method='', flip_y=True):
 
         t = t - t[0]
 
-        x, y = arena_config(x, y, arena, conversion=ppm, center=np.asarray([np.mean([np.amin(x), np.amax(x)]),
-                                                                            np.mean([np.amin(y), np.amax(y)])]),
+        # Use custom_ppm if provided, otherwise use ppm from file
+        conversion_ppm = custom_ppm if custom_ppm is not None else ppm
+        if _valid_ppm(conversion_ppm) is None:
+            raise ValueError('No valid PPM (pixels per metre) for %s: type one, the .pos header has none' % pos_fpath)
+
+        x, y = arena_config(x, y, arena, conversion=conversion_ppm, center=np.asarray([np.mean([np.nanmin(x), np.nanmax(x)]),
+                                                                            np.mean([np.nanmin(y), np.nanmax(y)])]),
                             flip_y=flip_y)
 
         # remove any NaNs at the end of the file
@@ -343,7 +381,7 @@ def find_tetrodes(set_fullpath):
 
 
 def find_unit(tetrode_list):
-    """Inputs:
+    r"""Inputs:
     tetrode_list: list of tetrodes to find the units that are in the tetrode_path
     example [r'C:Location\of\File\filename.1', r'C:Location\of\File\filename.2' ],
     -------------------------------------------------------------
@@ -416,30 +454,25 @@ def arena_config(posx, posy, arena, conversion='', center='', flip_y=True):
     """
     :param posx:
     :param posy:
-    :param arena:
-    :param conversion:
-    :param center:
-    :param flip_y: bool value that will determine if you want to flip y or not. When recording on Intan we inverted the
-    positions due to the camera position. However in the virtualmaze you might not want to flip y values.
+    :param arena: recording room; sets the camera centre (pixels) for the rooms below, nothing else
+    :param conversion: pixels per metre (required). The rooms used to replace it with a constant (DarkRoom 711.37,
+    BehaviorRoom 495.52, room4 313), so a typed PPM and the .pos header value were silently ignored.
+    :param center: centre (pixels) for every other arena
+    :param flip_y: bool value that will determine if you want to flip y or not (camera orientation).
+    In the virtualmaze you might not want to flip y values.
     :return:
     """
+    if _valid_ppm(conversion) is None:
+        raise ValueError('arena_config needs the pixels per metre (got %r)' % (conversion,))
     if 'BehaviorRoom' in arena:
         center = np.array([314.75, 390.5])
-        conversion = 495.5234
-    elif 'BehaviorRoom2' in arena:
-        # added december 12th, 2018
-        center = np.array([314.75, 390.5])
-        conversion = 485.1185
     elif 'DarkRoom' in arena:
         center = np.array([346.5, 273.5])
-        conversion = 711.3701
     elif 'room4' in arena:
         center = np.array([418, 186])
-        conversion = 313
     elif arena in ['Linear Track', 'Circular Track', 'Four Leaf Clover Track', 'Simple Circular Track',
                    'Parallel Linear Global Track', 'Parallel Linear Rate Track']:
-        center = center
-        conversion = conversion
+        pass
     else:
         print("Room: " + arena + ", is an unknown room!")
 
@@ -449,45 +482,70 @@ def arena_config(posx, posy, arena, conversion='', center='', flip_y=True):
         # flip the y axis
         posy = 100 * (-posy + center[1]) / conversion
     else:
-        posy = 100 * (posy + center[1]) / conversion
+        posy = 100 * (posy - center[1]) / conversion
 
     return posx, posy
 
 
+def _axona_lfp_kind(fname):
+    """'eeg' or 'egf' from the file EXTENSION (.eeg, .eeg2, .egf, .egf3 ...). Never from the full path:
+    a folder name containing 'eeg' made .egf files load as 8-bit .eeg data (silently wrong)."""
+    ext = os.path.splitext(str(fname))[1].lower()
+    if ext.startswith('.egf'):
+        return 'egf'
+    if ext.startswith('.eeg'):
+        return 'eeg'
+    raise ValueError('Not an Axona .eeg/.egf file: %s' % fname)
+
+
 def ReadEEG(eeg_fname):
-    """input:
+    r"""input:
     eeg_filename: the fullpath to the eeg file that is desired to be read.
     Example: C:\Location\of\eegfile.eegX
 
     Output:
     The EEG waveform, and the sampling frequency"""
 
+    is_eeg = _axona_lfp_kind(eeg_fname) == 'eeg'
     with open(eeg_fname, 'rb') as f:
-
-        is_eeg = False
-        if 'eeg' in eeg_fname:
-            is_eeg = True
-            # Fs = 250
-        # else:
-        #    Fs = 4.8e3
-
+        if os.fstat(f.fileno()).st_size == 0:
+            raise ValueError('Missing data_start in empty Axona file')
         with contextlib.closing(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)) as m:
-            # find the data_start
-            start_index = int(m.find(b'data_start') + len('data_start'))  # start of the data
-            stop_index = int(m.find(b'\r\ndata_end'))  # end of the data
-
-            sample_rate_start = m.find(b'sample_rate')
-            sample_rate_end = m[sample_rate_start:].find(b'\r\n')
-            Fs = float(m[sample_rate_start:sample_rate_start + sample_rate_end].decode('utf-8').split(' ')[1])
-
-            m = m[start_index:stop_index]
-
-            if is_eeg:
-                EEG = np.fromstring(m, dtype='>b')
-            else:
-                EEG = np.fromstring(m, dtype='<h')
-
-            return EEG, int(Fs)
+            marker = m.find(b'data_start')
+            if marker < 0:
+                raise ValueError('Missing data_start in Axona file')
+            header = {}
+            for line in m[:marker].splitlines():
+                fields = line.split()
+                if fields:
+                    header[fields[0].lower()] = fields[1:]
+            try:
+                fs = int(float(header[b'sample_rate'][0]))
+            except (KeyError, IndexError, ValueError) as exc:
+                raise ValueError('Invalid or missing sample_rate') from exc
+            start = marker + len(b'data_start')
+            end = len(m)
+            # Only a terminal marker is a footer: the same bytes can occur in samples.
+            for footer in (bytes((13, 10)) + b'data_end' + bytes((13, 10)),
+                           bytes((13, 10)) + b'data_end'):
+                if end - start >= len(footer) and m[end - len(footer):end] == footer:
+                    end -= len(footer)
+                    break
+            size = end - start
+            width = 1 if is_eeg else 2
+            if size % width:
+                raise ValueError('Odd byte count in EGF sample data')
+            count_key = b'num_eeg_samples' if is_eeg else b'num_egf_samples'
+            if count_key in header:
+                try:
+                    declared = int(header[count_key][0])
+                except (IndexError, ValueError) as exc:
+                    raise ValueError('Invalid declared sample count') from exc
+                if declared < 0 or size // width != declared:
+                    raise ValueError('Axona sample count mismatch: declared %s, found %s' %
+                                     (declared, size // width))
+            data = np.frombuffer(m[start:end], dtype='i1' if is_eeg else '<i2').copy()
+            return data, fs
 
 
 def EEG_to_Mat(input_filename, output_filename):
@@ -505,7 +563,7 @@ def removeNan(posx, posy, post):
     """Remove any NaNs from the end of the array"""
     removeNan = True
     while removeNan:
-        if np.isnan(posx[-1]):
+        if len(posx) and np.isnan(posx[-1]):
             posx = posx[:-1]
             posy = posy[:-1]
             post = post[:-1]
@@ -536,8 +594,7 @@ def findCenter(NE, NW, SW, SE):
 
 
 def bits2uV(data, data_fpath, set_fpath=''):
-    '''
-
+    r'''
     :param data:
     :param data_fpath: example: 'C:\example\filepath.whatever'
     :param set_fpath:
@@ -585,7 +642,6 @@ def bits2uV(data, data_fpath, set_fpath=''):
                     eeg_chan_map = np.array([int(line[len('EEG_ch_'):line.find(" ")]), int(line.split(" ")[1])], ndmin=2)
                 else:
                     eeg_chan_map = np.append(eeg_chan_map, np.array([int(line[len('EEG_ch_'):line.find(" ")]), int(line.split(" ")[1])], ndmin=2), axis=0)
-
     if '.eeg' in ext:
         if len(ext) == len('.eeg'):
             chan_num = 1
@@ -691,7 +747,7 @@ def importspikes(filename):
     with open(filename, 'rb') as f:
         for line in f:
             if 'data_start' in str(line):
-                spike_data = np.fromstring((line + f.read())[len('data_start'):-len('\r\ndata_end\r\n')], dtype='uint8')
+                spike_data = np.frombuffer((line + f.read())[len('data_start'):-len('\r\ndata_end\r\n')], dtype='uint8')
                 break
             elif 'num_spikes' in str(line):
                 num_spikes = int(line.decode(encoding='UTF-8').split(" ")[1])
@@ -711,7 +767,7 @@ def importspikes(filename):
                 # calculating the big-endian and little endian matrices so we can convert from bytes -> decimal
     big_endian_vector = 256 ** np.arange(bytes_per_timestamp - 1, -1, -1)
     little_endian_matrix = np.arange(0, bytes_per_sample).reshape(bytes_per_sample, 1)
-    little_endian_matrix = 256 ** numpy.matlib.repmat(little_endian_matrix, 1, samples_per_spike)
+    little_endian_matrix = 256 ** np.tile(little_endian_matrix, (1, samples_per_spike))
 
     number_channels = 4
 
@@ -943,7 +999,7 @@ def rate_estimator(spike_x, spike_y, x, y, invh, posx, posy, post):
     '''Calculate the rate for one position value.
     edge-corrected kernel density estimator'''
     conv_sum = np.sum(gaussian_kernel((spike_x-x)*invh, (spike_y-y)*invh))
-    edge_corrector = np.trapz(gaussian_kernel(((posx-x)*invh),((posy-y)*invh)), post, axis=0)
+    edge_corrector = np.trapezoid(gaussian_kernel(((posx-x)*invh),((posy-y)*invh)), post, axis=0)
     r = (conv_sum / (edge_corrector + 0.0001)) + 0.0001 # regularised firing rate for "wellbehavedness" i.e. no division by zero or log of zero
     return r, edge_corrector
 
@@ -1035,7 +1091,7 @@ def detect_peaks(x, mph=None, mpd=1, threshold=0, edge='rising',
     >>> detect_peaks(x, threshold = 2, show=True)
     """
 
-    x = np.atleast_1d(x).astype('float64')
+    x = np.array(x, dtype=float, ndmin=1)
     if x.size < 3:
         return np.array([], dtype=int)
     if valley:
@@ -1059,7 +1115,7 @@ def detect_peaks(x, mph=None, mpd=1, threshold=0, edge='rising',
     # handle NaN's
     if ind.size and indnan.size:
         # NaN's and values close to NaN's cannot be peaks
-        ind = ind[np.in1d(ind, np.unique(np.hstack((indnan, indnan - 1, indnan + 1))), invert=True)]
+        ind = ind[np.isin(ind, np.unique(np.hstack((indnan, indnan - 1, indnan + 1))), invert=True)]
     # first and last values of x cannot be peaks
     if ind.size and ind[0] == 0:
         ind = ind[1:]

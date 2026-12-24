@@ -1,0 +1,8 @@
+# Optional deep-learning dependencies (DL training, classification, dl-batch, TorchScript export).
+# Install after requirements.txt:  pip install -r requirements-dl.txt
+# PyPI's torch wheel for Windows/macOS is CPU-only (torch 2.9.1+cpu on Windows). For a CUDA build, install torch from
+# https://pytorch.org first (2.5-2.15; 2.5.1+cu121, 2.9.1 and 2.15.0 are tested), then this file. PyTorch 2.16
+# removed TorchScript (torch.jit), STLAR's export and inference format: do not use torch >= 2.16.
+# ONNX export (export-dl --onnx) is optional and needs requirements-onnx.txt as well; TorchScript is the main format.
+torch==2.9.1
+onnxruntime==1.23.2

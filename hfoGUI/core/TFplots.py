@@ -1,21 +1,32 @@
 from core.TFA_Functions import stran_psd
 from scipy.signal import hilbert
-from core.GUI_Utils import Worker, CustomViewBox, background
+from scipy.interpolate import RectBivariateSpline
+from core.GUI_Utils import Worker, CustomViewBox, background, confirm_long_window, LONG_WINDOW_MS
 import os
 import numpy as np
 import core.filtering as filt
 from core.GUI_Utils import center
 import pyqtgraph as pg
-from matplotlib import cm
+import matplotlib
 from matplotlib.colors import ColorConverter
 from pyqtgraph.Qt import QtCore, QtWidgets
+
+# Import Signal and Slot from the Qt backend
+try:
+    from PyQt5.QtCore import pyqtSignal, pyqtSlot, QObject
+except ImportError:
+    try:
+        from PyQt6.QtCore import pyqtSignal, pyqtSlot, QObject
+    except ImportError:
+        from PySide6.QtCore import Signal as pyqtSignal, Slot as pyqtSlot, QObject
+
 from scipy import interpolate
 import time
 
 
-class update_plots_signal(QtCore.QObject):
+class update_plots_signal(QObject):
     """This is a custom plot signal class so we can replot from the main thread"""
-    mysignal = QtCore.pyqtSignal(str, object, object)
+    mysignal = pyqtSignal(str, object, object)
 
 
 class PltWidget(pg.PlotWidget):
@@ -27,6 +38,17 @@ class PltWidget(pg.PlotWidget):
         Constructor of the widget
         """
         super(PltWidget, self).__init__(parent, viewBox=CustomViewBox(window, self))
+
+
+def jet_lut(n=10000):
+    """(n, 3) uint8 lookup table of matplotlib's 'jet' colormap resampled to n colours.
+
+    Same values as the former `cm.get_cmap('jet', n)`, which matplotlib 3.11 removed (the HFO GUI then crashed at
+    start-up); `matplotlib.colormaps[...].resampled` exists since matplotlib 3.6.
+    """
+    cmap = matplotlib.colormaps['jet'].resampled(n)
+    to_rgb = ColorConverter().to_rgb
+    return np.array([[c * 255 for c in to_rgb(cmap(i))] for i in range(n)], dtype=np.uint8)
 
 
 class TFPlotWindow(QtWidgets.QWidget):
@@ -43,18 +65,13 @@ class TFPlotWindow(QtWidgets.QWidget):
         pg.setConfigOption('foreground', 'k')
         pg.setConfigOptions(antialias=True)
 
-        cmap = cm.get_cmap('jet', 10000)
-        lut = []
-        for i in range(10000):
-            r, g, b = ColorConverter().to_rgb(cmap(i))
-            lut.append([r * 255, g * 255, b * 255])
-        self.jet_lut = np.array(lut, dtype=np.uint8)
+        self.jet_lut = jet_lut(10000)
 
         self.source_filename = None
         self.mainWindow = main
         self.settingsWindow = settings
 
-        self.setWindowTitle("hfoGUI - T-F Plots")  # sets the title of the window
+        self.setWindowTitle("Time-Frequency Plots window")  # sets the title of the window
 
         self.newData = update_plots_signal()
         self.newData.mysignal.connect(self.update_plots)
@@ -125,6 +142,15 @@ class TFPlotWindow(QtWidgets.QWidget):
         for item in active_sources:
             self.source_combo.addItem(item)
 
+        # Auto-select first active source if available
+        if len(active_sources) > 0:
+            # Index 0 is "None", so select the first real source
+            self.source_combo.setCurrentIndex(1)
+            # Populate fields and plot synchronously
+            self.changeSources()
+        else:
+            self.source_combo.setCurrentIndex(0)
+
         source_layout = QtWidgets.QHBoxLayout()
         source_layout.addWidget(source_combo_label)
         source_layout.addWidget(self.source_combo)
@@ -132,7 +158,7 @@ class TFPlotWindow(QtWidgets.QWidget):
         self.hide_btn = QtWidgets.QPushButton("Hide")
 
         self.replot_btn = QtWidgets.QPushButton("Re-Plot")
-        self.replot_btn.clicked.connect(self.RePlot)
+        self.replot_btn.clicked.connect(self.replotClicked)
 
         button_layout = QtWidgets.QHBoxLayout()
         for btn in [self.replot_btn, self.hide_btn]:
@@ -261,6 +287,46 @@ class TFPlotWindow(QtWidgets.QWidget):
 
         center(self)
 
+    def replotClicked(self, *args):
+        """Re-Plot button: plot, or say why nothing can be plotted."""
+        problem = None
+        if not self.mainWindow.GraphLoaded:
+            problem = "Import a .set file first."
+        elif self.source_filename is None or self.source_filename not in self.settingsWindow.loaded_sources:
+            problem = "Choose an LFP source (.egf or .eeg) in this window."
+        if problem:
+            QtWidgets.QMessageBox.information(self, "Nothing to Plot", problem)
+            return
+        self.Plot()
+
+    def _time_to_plot(self):
+        """Time (s) to analyse: the point clicked, region dragged or event selected if it is in view in the main window,
+        else the middle of what the main window shows. (Without a click nothing was plotted before version 1.0.)"""
+        x0, x1 = self.mainWindow.Graph_axis.vb.viewRange()[0]
+        selected = self.settingsWindow.selected_time
+        if selected is not None and x0 <= selected <= x1:
+            return float(selected)
+        duration = len(self.raw_data) / self.Fs
+        return float(min(max((x0 + x1) / 2, 0), duration))
+
+    def _window_accepted(self):
+        """A Stockwell window above 10 s is used only after a warning (asked once per value)."""
+        try:
+            window_ms = float(self.stockwell_window_size.text())
+        except ValueError:
+            return True
+        if window_ms <= LONG_WINDOW_MS or window_ms == getattr(self, '_confirmed_window', None):
+            return True
+        try:
+            rows = max(float(self.stockwell_max_freq.text()) - float(self.stockwell_min_freq.text()), 1)
+        except ValueError:
+            rows = None
+        if confirm_long_window(self, window_ms, self.settingsWindow.loaded_sources[self.source_filename][1], rows):
+            self._confirmed_window = window_ms
+            return True
+        self.stockwell_window_size.setText('250')
+        return False
+
     def Plot(self):
 
         if not self.mainWindow.GraphLoaded:
@@ -271,15 +337,19 @@ class TFPlotWindow(QtWidgets.QWidget):
             if self.source_filename not in self.settingsWindow.loaded_sources:
                 return
 
-            if self.raw_data == []:
-                self.raw_data, self.Fs = self.settingsWindow.loaded_sources[self.source_filename]
+            if not self._window_accepted():
+                return
 
-            # filter the 60 Hz of the raw data
-
+            # raw_data: the source after the notch filter, computed once per source and notch frequency (it was
+            # filtered again on every Re-Plot)
             notch_filter_frequency = self.stockwell_notch_filter.currentText()
-            if notch_filter_frequency != 'None':
-                self.raw_data = filt.notch_filt(self.raw_data, self.Fs, freq=int(notch_filter_frequency), band=10,
-                                            order=3)
+            if len(self.raw_data) == 0 or self._notch_used != notch_filter_frequency:
+                self.raw_data, self.Fs = self.settingsWindow.loaded_sources[self.source_filename]
+                if notch_filter_frequency != 'None':
+                    self.raw_data = filt.notch_filt(self.raw_data, self.Fs, freq=int(notch_filter_frequency), band=10,
+                                                    order=3)
+                self._notch_used = notch_filter_frequency
+                self.filtered_data = []
 
             if self.upper_cutoff > self.Fs/2:
                 self.upper_cutoff = self.Fs/2
@@ -290,7 +360,7 @@ class TFPlotWindow(QtWidgets.QWidget):
                 self.low_frequency.setText(str(self.lower_cutoff))
 
             # filter the data if it is not already filtered
-            if self.filtered_data == []:
+            if isinstance(self.filtered_data, list) or (hasattr(self.filtered_data, 'size') and self.filtered_data.size == 0):
 
                 if self.lower_cutoff != 0 and self.upper_cutoff != self.Fs/2:
                     self.filtered_data = filt.iirfilt(bandtype='band', data=self.raw_data, Fs=self.Fs,
@@ -309,16 +379,8 @@ class TFPlotWindow(QtWidgets.QWidget):
                                                                 order=3, automatic=0, Rp=3, As=60, filttype='butter',
                                                                 showresponse=0)
 
-            if not hasattr(self.settingsWindow, 'selected_time'):
-                return
-
-            if self.settingsWindow.selected_time is None:
-                return
-
-            selected_time = np.rint(self.Fs * self.settingsWindow.selected_time / 1000)  # index instead of milliseconds
-
-            if selected_time is None:
-                return
+            self.plotted_time = self._time_to_plot()
+            selected_time = np.rint(self.Fs * self.plotted_time)  # convert seconds to sample index
 
             # get the window_size
             try:
@@ -348,7 +410,7 @@ class TFPlotWindow(QtWidgets.QWidget):
 
                 elif plot_window_max_1s > len(self.raw_data) - 1:
                     plot_window_max_1s = len(self.raw_data) - 1
-                    plot_window_min_1s = np.rint(plot_window_max - windowsize_1s)
+                    plot_window_min_1s = np.rint(plot_window_max_1s - windowsize_1s)
 
                 else:
                     pass
@@ -364,12 +426,11 @@ class TFPlotWindow(QtWidgets.QWidget):
             else:
                 pass
 
-            plot_window_max = np.int(plot_window_max)
-            plot_window_min = np.int(plot_window_min)
+            # sample numbers, used as slice limits below
+            plot_window_min, plot_window_max = (int(v) for v in (plot_window_min, plot_window_max))
 
             if enforced_1s:
-                plot_window_max_1s = np.int(plot_window_max_1s)
-                plot_window_min_1s = np.int(plot_window_min_1s)
+                plot_window_min_1s, plot_window_max_1s = (int(v) for v in (plot_window_min_1s, plot_window_max_1s))
 
             t = (1000 / self.Fs) * np.arange(plot_window_min, plot_window_max + 1)  # ms
 
@@ -419,9 +480,11 @@ class TFPlotWindow(QtWidgets.QWidget):
 
             self.newData.mysignal.emit('T-F', t, np.hstack((power, f.reshape((-1, 1)))))
 
-            PSD = power[:, int(np.fix(power.shape[1] / 2))]
+            PSD = power[:, int(np.trunc(power.shape[1] / 2))]
             PSD = np.absolute(PSD)**2  # need to square the magnitude to get power spectral density
-            PSDlog10 = np.multiply(np.log10(PSD), 10)
+            # Add small epsilon to avoid log10(0) and handle invalid values
+            epsilon = np.finfo(float).eps
+            PSDlog10 = np.multiply(np.log10(PSD + epsilon), 10)
 
             self.newData.mysignal.emit('PSD', f, PSD)
             self.newData.mysignal.emit('PSDLog', f, PSDlog10)
@@ -451,6 +514,21 @@ class TFPlotWindow(QtWidgets.QWidget):
 
         for item in remove_items:
             self.source_combo.removeItem(self.source_combo.findText(item))
+
+        # Ensure selection remains valid; auto-select first active source if needed
+        current_text = self.source_combo.currentText()
+        if current_text not in active_sources:
+            if len(active_sources) > 0:
+                idx = self.source_combo.findText(active_sources[0])
+                if idx >= 0:
+                    self.source_combo.setCurrentIndex(idx)
+                    self.changeSources()
+            else:
+                none_idx = self.source_combo.findText("None")
+                if none_idx >= 0:
+                    self.source_combo.setCurrentIndex(none_idx)
+                self.source_filename = None
+                self.clearPlots()
 
     def changeSources(self):
         """This method will populate the appropriate values in the T-F window forms and runs whenever
@@ -483,19 +561,13 @@ class TFPlotWindow(QtWidgets.QWidget):
 
             self.raw_data = []
             self.filtered_data = []
-
-            self.plot_thread.start()
-            self.plot_thread_worker = Worker(self.Plot)
-            self.plot_thread_worker.moveToThread(self.plot_thread)
-            self.plot_thread_worker.start.emit("start")
+            # Synchronous plot for reliability across Qt backends
+            self.Plot()
 
     def RePlot(self):
         """This method will start a thread which will replot the data"""
-
-        self.replot_thread.start()
-        self.replot_thread_worker = Worker(plot, self)
-        self.replot_thread_worker.moveToThread(self.replot_thread)
-        self.replot_thread_worker.start.emit("start")
+        # Re-plot synchronously to avoid backend type mismatches
+        self.Plot()
 
     def filterFrequencyChange(self):
         """This method will update the attribute relating to the upper and lower cutoff values"""
@@ -540,37 +612,31 @@ class TFPlotWindow(QtWidgets.QWidget):
 
         elif source == 'Raw':
             # update the raw graph (top graph)
-            self.RawGraphAxis.plot(x, y, clear=True, pen=(0, 0, 255), width=3)
-            vLine = pg.InfiniteLine(pos=self.settingsWindow.selected_time, angle=90, movable=False, pen=(0, 0, 0))
+            self.RawGraphAxis.plot(x/1000, y, clear=True, pen=(0, 0, 255), width=3)
+            vLine = pg.InfiniteLine(pos=self.plotted_time, angle=90, movable=False, pen=(0, 0, 0))
             self.RawGraphAxis.addItem(vLine,  ignoreBounds=True)
-            self.RawGraphAxis.setXRange(np.amin(x), np.amax(x), padding=0)
+            self.RawGraphAxis.setXRange(np.amin(x)/1000, np.amax(x)/1000, padding=0)
             self.RawGraphAxis.setLabel('left', "Amplitude", units='uV')
-            self.RawGraphAxis.setLabel('bottom', "Time", units='ms')
+            self.RawGraphAxis.setLabel('bottom', "Time", units='s')
 
         elif source == 'Filtered':
             # update the filtered graph (middle graph)
-            self.FilteredGraphAxis.plot(x, y[0, :], clear=True, pen=(0, 0, 255), width=3)  # plotting filtered data
-            self.FilteredGraphAxis.plot(x, y[1, :], pen=(255, 0, 0), width=3)  # plotting the hilbert transform
-            vLine = pg.InfiniteLine(pos=self.settingsWindow.selected_time, angle=90, movable=False, pen=(0, 0, 0))
+            self.FilteredGraphAxis.plot(x/1000, y[0, :], clear=True, pen=(0, 0, 255), width=3)  # plotting filtered data
+            self.FilteredGraphAxis.plot(x/1000, y[1, :], pen=(255, 0, 0), width=3)  # plotting the hilbert transform
+            vLine = pg.InfiniteLine(pos=self.plotted_time, angle=90, movable=False, pen=(0, 0, 0))
             self.FilteredGraphAxis.addItem(vLine, ignoreBounds=True)
-            self.FilteredGraphAxis.setXRange(np.amin(x), np.amax(x), padding=0)
+            self.FilteredGraphAxis.setXRange(np.amin(x)/1000, np.amax(x)/1000, padding=0)
             self.FilteredGraphAxis.setLabel('left', "Amplitude", units='uV')
-            self.FilteredGraphAxis.setLabel('bottom', "Time", units='ms')
+            self.FilteredGraphAxis.setLabel('bottom', "Time", units='s')
 
         elif source == 'T-F':
             # update the time frequency graph (bottom graph)
             power = y[:, :-1]
             freq = y[:, -1]
 
-            # if '.eeg' in self.source_filename:
-            # interpolation will allow the graph to look less pixelated
+            # The following interpolation step was removed to significantly improve plotting speed.
+            # pyqtgraph's ImageItem handles rendering efficiently without it.
 
-            f = interpolate.interp2d(x, freq, power, kind='linear')
-            x_new = np.linspace(x[0], x[-1], num=10e2)
-            y_new = np.linspace(freq[0], freq[-1], num=10e2)
-            power = f(x_new, y_new)
-
-            # colormap = cm.get_cmap("jet")  # cm.get_cmap("CMRmap")
             # colormap._init()
             # lut = (colormap._lut * 255).view(np.ndarray)  # Convert matplotlib colormap from 0-1 to 0 -255 for Qt
             self.STransformGraphAxis.clear()
@@ -579,15 +645,15 @@ class TFPlotWindow(QtWidgets.QWidget):
             # hm.setLookupTable(lut)
             self.STransformGraphAxis.addItem(hm)
 
-            vLine = pg.InfiniteLine(pos=self.settingsWindow.selected_time, angle=90, movable=False, pen=(255, 255, 255))
+            vLine = pg.InfiniteLine(pos=self.plotted_time, angle=90, movable=False, pen=(255, 255, 255))
             vLine.setPen(style=QtCore.Qt.DashLine)
-            hm.setRect(QtCore.QRectF(np.amin(x), np.amin(freq), np.amax(x)-np.amin(x), np.amax(freq)-np.amin(freq)))
+            hm.setRect(QtCore.QRectF(np.amin(x)/1000, np.amin(freq), (np.amax(x)-np.amin(x))/1000, np.amax(freq)-np.amin(freq)))
 
             self.STransformGraphAxis.addItem(vLine)
-            self.STransformGraphAxis.setXRange(np.amin(x), np.amax(x), padding=0)
+            self.STransformGraphAxis.setXRange(np.amin(x)/1000, np.amax(x)/1000, padding=0)
             self.STransformGraphAxis.setYRange(np.amin(freq), np.amax(freq), padding=0)
             self.STransformGraphAxis.setLabel('left', "Frequency", units='Hz')
-            self.STransformGraphAxis.setLabel('bottom', "Time", units='ms')
+            self.STransformGraphAxis.setLabel('bottom', "Time", units='s')
 
 
 def plot(self):
