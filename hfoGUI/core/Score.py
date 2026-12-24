@@ -9,7 +9,7 @@ except ImportError:
     except ImportError:
         from PySide6.QtCore import Signal as pyqtSignal, Slot as pyqtSlot, QObject
 
-from core.GUI_Utils import background, center, find_consec, screen_share
+from core.GUI_Utils import background, center, find_consec, ms_text, screen_share
 import copy, os, time, json, functools, sys, csv
 import importlib.util
 from scipy.signal import hilbert, welch
@@ -350,6 +350,23 @@ def _read_event_table(parent, filename):
 
 def _float_or_blank(value):
     return '' if value is None else str(value)
+
+class TimeDelegate(QtWidgets.QStyledItemDelegate):
+    """Shows the times of the EOI and Score lists with at most 4 decimals. The items keep the full value, which is what
+    is saved, exported and used for calculations."""
+
+    def displayText(self, value, locale):
+        try:
+            return ms_text(value)
+        except (TypeError, ValueError):
+            return super().displayText(value, locale)
+
+
+def shorten_times(tree, headers):
+    delegate = TimeDelegate(tree)
+    for name in ('Start Time(ms):', 'Stop Time(ms):', 'Duration(ms):'):
+        tree.setItemDelegateForColumn(headers[name], delegate)
+
 
 class TreeWidgetItem(QtWidgets.QTreeWidgetItem):
     """This subclass was created so that the __lt__ method could be overwritten so that the numerical data values
@@ -740,6 +757,7 @@ class ScoreWindow(QtWidgets.QWidget):
             'Settings File:': 7,
         }
 
+        shorten_times(self.scores, self.score_headers)
         for key, value in self.score_headers.items():
             self.scores.headerItem().setText(value, key)
             if 'Start Time' in key:
@@ -900,6 +918,7 @@ class ScoreWindow(QtWidgets.QWidget):
             'Settings File:': 4,
         }
 
+        shorten_times(self.EOI, self.EOI_headers)
         for key, value in self.EOI_headers.items():
             self.EOI.headerItem().setText(value, key)
             if 'Start Time' in key:

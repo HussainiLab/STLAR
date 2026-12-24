@@ -150,6 +150,12 @@ def user_settings_dir(create=True):
     return path
 
 
+def ms_text(ms):
+    """A time in ms as shown in the windows: at most 4 decimals, no trailing zeros (790.2083, 500)."""
+    text = f'{float(ms):.4f}'
+    return text.rstrip('0').rstrip('.')
+
+
 def screen_share(window, wide, high):
     """(width, height) in whole pixels of a share of the screen, e.g. screen_share(self, 1 / 3, 1 / 3)."""
     return round(window.deskW * wide), round(window.deskH * high)

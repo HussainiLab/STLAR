@@ -10,7 +10,7 @@ import functools
 import re
 from core.animal_tracking import grab_position_data
 from core.GUI_Utils import background, Communicate, CustomViewBox, center, raise_w, confirm_long_window, \
-    LONG_WINDOW_MS
+    LONG_WINDOW_MS, ms_text
 from core.GraphSettings import GraphSettingsWindows
 from core.Score import ScoreWindow, _warn_busy
 from core.TFplots import TFPlotWindow
@@ -31,12 +31,6 @@ def spatial_ppm_argument(ppm):
         return ''
     text = repr(value)                       # every digit (':g' cut 485.1185 to 485.118)
     return text[:-2] if text.endswith('.0') else text
-
-def ms_text(ms):
-    """A time in ms as shown in the main window: at most 4 decimals, no trailing zeros (790.2083, 500)."""
-    text = f'{float(ms):.4f}'
-    return text.rstrip('0').rstrip('.')
-
 
 class Window(QtWidgets.QWidget):  # defines the window class (main window)
 

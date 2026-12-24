@@ -44,6 +44,7 @@ def test_one_version_number():
     from hfoGUI.core.version import version
     pyproject = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
     assert version == stlar.version == M.version == pyproject['project']['version'] == '1.0'
+    assert f'version: "{version}"' in (ROOT / 'CITATION.cff').read_text(encoding='utf-8')
 
 
 def test_no_intan_left(gui):
@@ -172,6 +173,24 @@ def test_selecting_an_event_marks_it_and_never_changes_the_window(gui, tmp_path)
     assert shown(gui) == pytest.approx((5, 5.5)) and field(gui, 'Stop Time').text() == ''
     gui.import_set(write_recording(tmp_path, 'S2'))
     assert field(gui, 'Start Time').text() == '' == field(gui, 'Stop Time').text()
+
+
+def test_lists_show_4_decimals_but_keep_the_full_times(gui, tmp_path):
+    gui.import_set(write_recording(tmp_path, 'S1'))
+    gui.hilbert()
+    gui.sw.EOI.topLevelItem(2).setSelected(True)
+    gui.sw.add_eoi_btn.click()
+    assert wait(gui.app, lambda: gui.sw.scores.topLevelItemCount() == 1)
+    for tree, headers in ((gui.sw.EOI, gui.sw.EOI_headers), (gui.sw.scores, gui.sw.score_headers)):
+        full = []
+        for name in ('Start Time(ms):', 'Stop Time(ms):', 'Duration(ms):'):
+            for row in range(tree.topLevelItemCount()):
+                text = tree.topLevelItem(row).text(headers[name])
+                drawn = tree.itemDelegateForColumn(headers[name]).displayText(text, QtCore.QLocale())
+                assert len(drawn.partition('.')[2]) <= 4 and float(drawn) == pytest.approx(float(text), abs=5.1e-5)
+                full.append(text)
+        assert any(len(text.partition('.')[2]) > 4 for text in full)
+    assert gui.sw.EOI.itemDelegateForColumn(1).displayText('unknown', QtCore.QLocale()) == 'unknown'
 
 
 # ------------------------------------------------------------------ time-frequency window
