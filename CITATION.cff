@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use STLAR, please cite it as below."
+type: software
+title: "STLAR: a unified toolkit for spatio-temporal analysis of local field potentials"
+authors:
+  - family-names: Barrett
+    given-names: "Geoffrey M."
+    orcid: "https://orcid.org/0000-0001-5129-6348"
+  - family-names: Vajram
+    given-names: "Srujan A."
+  - family-names: Hussaini
+    given-names: "S. Abid"
+    orcid: "https://orcid.org/0000-0002-3921-9021"
+version: "1.0"
+license: GPL-3.0-only
+repository-code: "https://github.com/HussainiLab/STLAR"
+abstract: >-
+  STLAR (Spatio-Temporal LFP Analyzer) finds, scores and summarizes high-frequency oscillations in local field
+  potential recordings from freely moving animals, and maps the power of each frequency band in space. It has a
+  graphical program and a command line for batch processing.
+keywords:
+  - local field potential
+  - high-frequency oscillations
+  - ripples
+  - spatial mapping
+  - electrophysiology
+  - neuroscience

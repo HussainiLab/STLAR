@@ -277,7 +277,7 @@ Still stuck? [Open an issue](https://github.com/HussainiLab/STLAR/issues) and te
 If STLAR helps your research, please cite it:
 
 ```
-Barrett G.M., Vajram S., Hussaini S.A., et al.
+Barrett G.M., Vajram S.A., Hussaini S.A.
 STLAR: a unified toolkit for spatio-temporal analysis of local field potentials.
 https://github.com/HussainiLab/STLAR
 ```
