@@ -54,6 +54,17 @@ def test_no_intan_left(gui):
 
 
 # ------------------------------------------------------------------ main window: scrolling, labels, import
+def test_signal_plot_fills_the_window(gui):
+    """The plot was 69 pixels tall, with empty space between the rows of buttons."""
+    window, plot = gui.mw, gui.mw.graphics_window
+    for width, height in ((960, 720), (1147, 680), (1800, 1000)):
+        window.show()
+        window.resize(width, height)
+        QtWidgets.QApplication.processEvents()
+        assert plot.height() > .6 * height
+        assert window.graph_settings_btn.y() > plot.geometry().bottom()
+
+
 def test_scrollbar_covers_the_whole_recording(gui, tmp_path):
     gui.import_set(write_recording(tmp_path, 'S1', seconds=60))
     bar = gui.mw.scrollbar

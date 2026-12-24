@@ -143,7 +143,7 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
         # ------------------- setting the graph -----------------------
         self.GraphLoaded = False
         self.source_duration = 0.0  # Initialize source duration for mouse hover display
-        self.graphics_window = pg.GraphicsLayoutWidget(parent=self)
+        self.graphics_window = pg.GraphicsLayoutWidget()
 
         self.Graph_label = pg.LabelItem(justify='right')  # adds the Label that will be used for mouse interactions
 
@@ -243,17 +243,10 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
 
         layout = QtWidgets.QVBoxLayout()
 
-        layout_order = [self.GraphLayout, self.graph_parameter_layout, btn_layout]
-
-        for order in layout_order:
-            if 'Layout' in order.__str__():
-                layout.addLayout(order)
-                layout.addStretch(1)
-            else:
-                layout.addWidget(order, 0, QtCore.Qt.AlignCenter)
-                layout.addStretch(1)
-
-        layout.addStretch(1)  # adds stretch to put the version info at the bottom
+        # The signal plot takes all the height that is left, at any window size; the rows below keep their own height.
+        layout.addLayout(self.GraphLayout, 1)
+        layout.addLayout(self.graph_parameter_layout)
+        layout.addLayout(btn_layout)
 
         # Status bar label — shows active source info and Nyquist warnings
         self.source_info_label = QtWidgets.QLabel("")
