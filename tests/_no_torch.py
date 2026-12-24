@@ -4,7 +4,7 @@
 (array-API support) sees a 'torch' entry in sys.modules and dereferences it (`'NoneType' object has no attribute
 'Tensor'` inside `import scipy.signal`). The prelude below installs a meta-path finder instead, so `import torch`
 (and any torch submodule) raises ModuleNotFoundError exactly as in a real torch-less environment, while
-`'torch' in sys.modules` stays False. The real no-torch check is still a clean env (see README, Running the Tests).
+`'torch' in sys.modules` stays False. The real no-torch check is still a clean env (see docs/DEVELOPMENT.md, Running the tests).
 """
 
 NO_TORCH_PRELUDE = r'''

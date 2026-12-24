@@ -157,4 +157,4 @@ Use the optional `min_amplitude_uv` filter **only** if:
 
 - **CONSENSUS_DETECTION.md**: Multi-detector voting strategies
 - **TECHNICAL_REFERENCE.md**: Mathematical details of each detector
-- **README.md**: Full parameter reference for CLI and GUI
+- **CLI_ADVANCED.md**: Commands and options

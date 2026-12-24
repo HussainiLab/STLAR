@@ -1,6 +1,6 @@
 """Exit codes and end-of-run reporting for STLAR's command-line batches -- the single place they are defined.
 
-Documented in README.md (CLI Reference -> Exit codes) and docs/CLI_ADVANCED.md; tests/test_batch_exit_codes.py
+Documented in README.md (Working with many recordings -> exit codes) and docs/CLI_ADVANCED.md; tests/test_batch_exit_codes.py
 checks both tables against the constants below. Standard library only: spatial_mapper/src/batch_ssm.py loads this
 file by path (importing the hfoGUI/stlar packages there would rebind the top-level `core` package).
 
