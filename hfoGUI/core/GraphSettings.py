@@ -339,7 +339,11 @@ class GraphSettingsWindows(QtWidgets.QWidget):
             else:
                 drag_stop = self.mainWindow.vb.mapToView(ev.pos()).x()
                 self.mainWindow.lr.setRegion([self.drag_start, drag_stop])
+                self.mainWindow.show_selection(self.drag_start, drag_stop)
                 return
+
+            # dragged from right to left: the score had its start and stop swapped and no duration
+            self.drag_start, self.drag_stop = sorted((self.drag_start, self.drag_stop))
 
             # defining the selected region
             self.mainWindow.lr.setRegion([self.drag_start, self.drag_stop])
@@ -347,6 +351,7 @@ class GraphSettingsWindows(QtWidgets.QWidget):
             # Store times in milliseconds for Score/EOI tables
             self.mainWindow.score_x1 = self.drag_start * 1000.0  # start in ms
             self.mainWindow.score_x2 = self.drag_stop * 1000.0  # stop in ms
+            self.mainWindow.show_selection(self.drag_start, self.drag_stop)
 
             # Also update T-F plot to center of selection
             center_time = (self.drag_start + self.drag_stop) / 2.0

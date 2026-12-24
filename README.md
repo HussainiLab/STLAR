@@ -98,6 +98,7 @@ Start STLAR with `python -m stlar gui`, then:
 
 - **Check the scale.** Speed depends on the pixels per metre (PPM) of your camera setup. STLAR reads it from the `.pos` file, but that value can be wrong. To change it, open **Graph Settings**, click the *Speed* row, type the PPM and click **Update Selected Graph Source**.
 - **Not sure which frequencies to use?** In the **Score** tab, pick your brain region (LEC, Hippocampus or MEC) under **Region Preset** and click **Configure Preset**. This fills in sensible values for every detector.
+- **Prefer to score by hand?** Drag over an event in the main window. **Start Time** and **Stop Time** show exactly what you selected. Then choose a label in the **Score** tab and click **Add Score**.
 - **Your settings are remembered** the next time you open STLAR.
 - **STLAR adds a folder** called `HFOScores` next to your recording, where it notes the settings used for each run. Your recordings are never changed.
 

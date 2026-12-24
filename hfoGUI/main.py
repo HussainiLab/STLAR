@@ -229,15 +229,15 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
                     elif 'Start Time' in parameter:
                         self.graph_parameter_fields[i, j + 1].textEdited.connect(self.startTimeEdited)
                         self.graph_parameter_fields[i, j + 1].setToolTip(
-                            'Start of the selected EOI/score (red line). Type a time to move the view there.')
+                            'Start of the selected EOI/score (red line) or of the region you drag over the signal. Type a time '
+                            'to move the view there.')
                     elif 'Stop Time' in parameter:
                         # Display only. Typing here used to centre the view between Start and Stop, which looked like
                         # a broken 'end of window' field; the window length is set by Window Size alone.
                         self.graph_parameter_fields[i, j + 1].setReadOnly(True)
-                        self.graph_parameter_fields[i, j + 1].setStyleSheet('background-color: #ececec;')
                         self.graph_parameter_fields[i, j + 1].setToolTip(
-                            'End of the selected EOI/score (green line). Filled in when you select an event; it does '
-                            'not change the window size.')
+                            'End of the selected EOI/score (green line) or of the region you drag over the signal. Filled in '
+                            'for you; it does not change the window size.')
 
         # ------------- layout ------------------------------
 
@@ -706,6 +706,12 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
                 field.blockSignals(True)
                 field.setText('' if value is None else ms_text(value))
                 field.blockSignals(False)
+
+    def show_selection(self, start, stop):
+        """Show the region dragged over the signal (s) in the Start / Stop fields (ms)."""
+        start, stop = sorted((start, stop))
+        self._set_time_field('Start Time', 1000 * start)
+        self._set_time_field('Stop Time', 1000 * stop)
 
     def _mark_event(self, start, stop):
         """Red / green lines at the start / stop (ms) of the selected event; None removes the line."""

@@ -175,6 +175,29 @@ def test_selecting_an_event_marks_it_and_never_changes_the_window(gui, tmp_path)
     assert field(gui, 'Start Time').text() == '' == field(gui, 'Stop Time').text()
 
 
+def drag(g, *times):
+    """Drag over the signal with the left button through `times` (s)."""
+    for n, t in enumerate(times):
+        pos = g.mw.vb.mapFromView(QtCore.QPointF(t, 0))
+        g.mw.vb.mouseDragEvent(types.SimpleNamespace(
+            button=lambda: QtCore.Qt.LeftButton, accept=lambda: None, ignore=lambda: None, pos=lambda: pos,
+            isStart=lambda: n == 0, isFinish=lambda: n == len(times) - 1))
+        yield field(g, 'Start Time').text(), field(g, 'Stop Time').text()
+
+
+@pytest.mark.parametrize('times', [(.1, .2, .3), (.3, .2, .1)], ids=['left to right', 'right to left'])
+def test_hand_scoring_by_dragging(gui, tmp_path, times):
+    gui.import_set(write_recording(tmp_path, 'S1'))
+    shows = [tuple(float(v) if v else None for v in texts) for texts in drag(gui, *times)]
+    assert shows[1] == pytest.approx(sorted((1000 * times[0], 200)), abs=.001)          # while dragging
+    assert shows[2] == pytest.approx((100, 300), abs=.001)
+    gui.sw.addScore()
+    item, col = gui.sw.scores.topLevelItem(0), gui.sw.score_headers
+    values = [float(item.text(col[name])) for name in ('Start Time(ms):', 'Stop Time(ms):', 'Duration(ms):')]
+    assert values == pytest.approx([100, 300, 200], abs=.001)     # right to left: 300, 100 and no duration
+    assert not field(gui, 'Stop Time').styleSheet()               # was grey, which looked disabled
+
+
 def test_lists_show_4_decimals_but_keep_the_full_times(gui, tmp_path):
     gui.import_set(write_recording(tmp_path, 'S1'))
     gui.hilbert()
