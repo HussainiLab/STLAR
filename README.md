@@ -126,7 +126,7 @@ python -m stlar spatial-gui
 1. **Describe your setup.** Type the **Pixel per meter (ppm)**, or leave it blank to use the value in the `.pos` file. Choose the **Arena shape** and type its size in cm: the diameter for a circle (`45`), or width and height for a square or rectangle (`40,40`).
 2. **Choose a chunk size.** The recording is split into pieces of this length, and each piece gets its own map. 30 seconds is the default.
 3. **Open a recording.** Click **Browse file** and choose your `.egf` or `.eeg` file. The maps appear after a few seconds.
-4. **Explore.** Move the slider to step through time, or click **Full Duration** to see the whole recording. **Binned Analysis Studio** shows the power in each part of the arena.
+4. **Explore.** Use the slider or its arrow buttons to step through time, or click **Full Duration** to see the whole recording. **Binned Analysis Studio** shows the power in each part of the arena.
 5. **Save.** Click **Save data** and choose a folder. You get an Excel file with the power in each chunk and the settings used, plus images of the map and the animal's path for the whole recording.
 
 If you change a setting, click **Re-Render** to update the maps.
@@ -197,7 +197,7 @@ Then, in the **HFO Detection** window:
 1. **Score events by eye** in the **Score** tab, as Ripple, Fast Ripple or Artifact. Include artifacts, so the model learns what *not* to pick.
 2. Click **Export for DL Training** and type the animal's ID. Repeat for each recording, using a separate folder each time.
 3. In the **CSV convert** tab, add the `manifest.csv` files you exported and click **Create Train/Val Split**. Use at least two animals: the model has to be checked on animals it has not seen.
-4. In the **Train** tab, click **Start Training**, then **Export Model**.
+4. In the **Train** tab, click **Start Training**, then **Export Model**. To stop early, click the same button again or press Escape.
 5. Back in **Automatic Detection**, choose **Deep Learning** and select your exported model.
 
 <details>

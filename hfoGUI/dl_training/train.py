@@ -297,7 +297,8 @@ def main():
             torch.save({
                 'model_state': model.state_dict(),
                 'model_type': args.model_type
-            }, best_ckpt)
+            }, out_dir / 'best.pt.part')
+            os.replace(out_dir / 'best.pt.part', best_ckpt)      # stopping while it is written keeps the previous one
             print(f"  [NEW BEST] Saved to {best_ckpt}")
         else:
             epochs_since_improvement += 1

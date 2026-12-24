@@ -284,6 +284,13 @@ def _init_classes():
             self.stop_button.clicked.disconnect()
             self.stop_button.clicked.connect(self.close)
         
+        def keyPressEvent(self, event):
+            """Escape stops the training after the current epoch, like the button."""
+            if event.key() == Qt.Key_Escape and self.stop_button.isEnabled() and self.stop_button.text() != "Close":
+                self.request_stop()
+            else:
+                super().keyPressEvent(event)
+        
         def request_stop(self):
             """Request training to stop."""
             self.monitor.stop_requested = True

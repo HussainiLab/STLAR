@@ -1137,7 +1137,11 @@ class ScoreWindow(QtWidgets.QWidget):
         # Train button
         self.train_btn = QtWidgets.QPushButton("Start Training")
         self.train_btn.setStyleSheet("font-weight: bold; padding: 8px;")
-        self.train_btn.clicked.connect(self.startTraining)
+        self.train_btn.clicked.connect(self.startOrStopTraining)
+        # Escape stops a running training from anywhere in this window
+        self.stop_training_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key_Escape), self)
+        self.stop_training_shortcut.activated.connect(self.stopTraining)
+        self.stop_training_shortcut.setEnabled(False)
         train_layout.addWidget(self.train_btn)
 
         # Export section
@@ -1373,7 +1377,7 @@ class ScoreWindow(QtWidgets.QWidget):
                         <ul>
                             <li><b>Output dir:</b> Folder to save checkpoints. Best validation model is saved as best.pt.</li>
                             <li><b>Show training visualization:</b> Opens a real-time GUI showing training/validation loss curves and metrics.</li>
-                            <li><b>Start Training:</b> Begins training. Logs appear in the text area below.</li>
+                            <li><b>Start Training:</b> Begins training. Logs appear in the text area below. While training runs, the button (or the Escape key) stops it, so that you can change a setting and start again.</li>
                             <li><b>Export Model:</b> Select best.pt and export as TorchScript (.pt, required) and optionally ONNX (.onnx). TorchScript is used by the Deep Learning detector.</li>
                         </ul>
 
@@ -1532,8 +1536,9 @@ class ScoreWindow(QtWidgets.QWidget):
         """Reset the per-session state (called at start-up and on every import)."""
         self._import_count = getattr(self, '_import_count', 0) + 1
         self.IDs = []
-        self.train_process = None
-        self.export_process = None
+        # (an import while training runs must not lose the process: it could not be stopped any more)
+        self.train_process = getattr(self, 'train_process', None)
+        self.export_process = getattr(self, 'export_process', None)
 
     def session_changed(self):
         """A session was imported: point the source at its file and reset the event count (the combo box text often
@@ -3535,10 +3540,11 @@ class ScoreWindow(QtWidgets.QWidget):
             args.append("--gui")
 
         # Prevent overlapping runs
-        if self.train_process and self.train_process.state() == QtCore.QProcess.Running:
-            QtWidgets.QMessageBox.information(self, "Training running", "Please wait for the current training to finish.")
+        if self._training_runs():
             return
 
+        self._train_stopped = False
+        self._train_checkpoint = (os.path.join(out_dir, 'best.pt'), time.time())
         self.train_log.clear()
         self.train_log.append("Starting training...\n")
 
@@ -3546,11 +3552,44 @@ class ScoreWindow(QtWidgets.QWidget):
         self.train_process.readyReadStandardOutput.connect(lambda: self._append_process_output(self.train_process, self.train_log))
         self.train_process.readyReadStandardError.connect(lambda: self._append_process_output(self.train_process, self.train_log))
         self.train_process.finished.connect(lambda code, status: self._onTrainFinished(code, status))
+        self.train_process.stateChanged.connect(self._trainStateChanged)
         self.train_process.setWorkingDirectory(_REPO_DIR)      # so that -m hfoGUI... is found
         self.train_process.start(args[0], args[1:])
 
+    def _training_runs(self):
+        return self.train_process is not None and self.train_process.state() != QtCore.QProcess.NotRunning
+
+    def _trainStateChanged(self, state):
+        """The button starts training, or stops it while it runs."""
+        runs = state != QtCore.QProcess.NotRunning
+        self.train_btn.setText("Stop Training (Esc)" if runs else "Start Training")
+        self.stop_training_shortcut.setEnabled(runs)
+
+    def startOrStopTraining(self):
+        if self._training_runs():
+            self.stopTraining()
+        else:
+            self.startTraining()
+
+    def stopTraining(self):
+        """Stop training (button or Escape) after asking. The best model saved so far stays in the output folder."""
+        if not self._training_runs():
+            return
+        answer = QtWidgets.QMessageBox.question(
+            self, "Stop training?", "Stop the training now?\n\nThe best model saved so far is kept. You can change the "
+            "settings and start again, but training starts from the beginning.",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+        if answer == QtWidgets.QMessageBox.Yes and self._training_runs():      # it may have finished meanwhile
+            self._train_stopped = True
+            self.train_process.kill()
+
     def _onTrainFinished(self, code, status):
-        if code == 0:
+        if self._train_stopped:
+            path, started = self._train_checkpoint
+            saved = os.path.isfile(path) and os.path.getmtime(path) >= started - 2      # (file clocks can be coarse)
+            self.train_log.append("\nTraining stopped. " + (
+                f"Best model so far: {path}" if saved else "No model was saved yet by this run."))
+        elif code == 0:
             self.train_log.append("\n✓ Training complete.")
             QtWidgets.QMessageBox.information(self, "Training complete", "Training finished successfully.")
         else:

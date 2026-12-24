@@ -376,6 +376,37 @@ def test_exported_manifests_can_be_split(gui, tmp_path, monkeypatch):
     assert gui.boxes[-1][1] == 'Split Complete'
 
 
+def test_training_can_be_stopped_and_started_again(gui, tmp_path, monkeypatch):
+    pytest.importorskip('torch')
+    rng = np.random.default_rng(0)
+    rows = ['segment_path,label']
+    for n in range(8):
+        np.save(tmp_path / f'{n}.npy', rng.standard_normal(480).astype(np.float32))
+        rows.append(f"{tmp_path / f'{n}.npy'},{n % 2}")
+    (tmp_path / 'm.csv').write_text('\n'.join(rows))
+    sw = gui.sw
+    sw.train_manifest_edit.setText(str(tmp_path / 'm.csv'))
+    sw.val_manifest_edit.setText(str(tmp_path / 'm.csv'))
+    sw.train_out_dir_edit.setText(str(tmp_path / 'out'))
+    sw.epochs_spin.setValue(1000)
+    sw.lr_spin.setValue(1e-6)
+    sw.stopTraining()                                      # nothing runs: nothing asked
+    log = sw.train_log.toPlainText
+    for stop in (sw.stop_training_shortcut.activated.emit, sw.train_btn.click):
+        sw.train_btn.click()
+        assert wait(gui.app, lambda: 'NEW BEST' in log(), 120), log()
+        assert sw.train_btn.text() == 'Stop Training (Esc)' and sw.stop_training_shortcut.isEnabled()
+        sw.initialize_attributes()                         # an import meanwhile
+        asked = answer(monkeypatch, NO, YES)
+        stop()
+        assert sw._training_runs()
+        stop()
+        assert wait(gui.app, lambda: 'Training stopped' in log(), 20) and len(asked) == 2
+        assert 'best.pt' in log().split('Training stopped')[1] and (tmp_path / 'out' / 'best.pt').exists()
+        assert sw.train_btn.text() == 'Start Training' and not sw.stop_training_shortcut.isEnabled()
+    assert not [b for b in gui.boxes if b[0] == 'critical']   # stopping is not a failure
+
+
 @pytest.mark.parametrize('package', ['hfoGUI', 'stlar'])
 @pytest.mark.parametrize('module', ['train', 'export'])
 def test_training_modules_start(package, module):
@@ -402,6 +433,94 @@ def render(app, w, base):
     before = w.rendered
     w._start_render()
     assert wait(app, lambda: w.rendered is not before, 120)
+
+
+def fill_result(w, monkeypatch, speeds):
+    """Speed of the animal in each 1-s frame block, so that a filter can empty a whole chunk."""
+    import initialize_fMap as FM
+    monkeypatch.setattr(FM, 'speed2D', lambda x, y, t: np.interp(np.asarray(t).ravel(), *speeds))
+
+
+def test_chunk_without_data_says_why(app, spatial, tmp_path, monkeypatch):
+    # 10 cm/s, but never for a full second in 9-20 s, and not at all in 20-31 s
+    t = np.arange(0, 60, .02)
+    v = np.where(t < 9, 10, np.where(t < 20, np.where(t % 1 < .5, 10, 0), np.where(t < 31, 0, 10)))
+    fill_result(spatial, monkeypatch, (t, v))
+    spatial.ppm, spatial.chunk_size, spatial.arena = 485., 10, 'circle'
+    spatial.speed_lowerbound, spatial.speed_upperbound = 5, 100
+    render(app, spatial, write_recording(tmp_path, 'S1', seconds=60))
+    texts, maps = [], []
+    for button in [None] + [spatial.next_chunk_btn] * 2:
+        if button:
+            button.click()
+        texts.append(spatial.power_Label.toPlainText())
+        maps.append(spatial.imageMapper.pixmap().toImage())
+    assert spatial.slider.value() == 2
+    assert 'Theta' in texts[0] and '5-100 cm/s for only 5 s' in texts[1] and 'no tracking in this chunk' in texts[2]
+    middle = maps[0].width() // 2
+    assert maps[0].pixelColor(middle, middle).name() != SP.UNVISITED_COLOR == maps[1].pixelColor(middle, middle).name()
+    spatial.full_duration_btn.click()                      # was 'No data available' as soon as one chunk had none
+    assert 'Theta' in spatial.power_Label.toPlainText() and not spatial.next_chunk_btn.isEnabled()
+    studio = SP.BinnedAnalysisWindow(spatial, spatial.binned_data, spatial.files, str(tmp_path), {}, spatial.tracking_data)
+    for chunk, reason in ((1, 'only 5 s'), (2, 'no tracking'), (3, '')):
+        studio.current_chunk = chunk
+        studio.renderChunkViews()
+        assert reason in studio.no_data_label.text() and bool(studio.no_data_label.text()) == bool(reason)
+    studio.render_timer.stop()
+
+
+@pytest.mark.parametrize('arena', ['circle', 'square'])
+def test_frequency_map_has_the_shape_of_the_arena(app, spatial, tmp_path, arena):
+    spatial.ppm, spatial.arena = 485., arena
+    render(app, spatial, write_recording(tmp_path, 'S1', seconds=60))
+    assert 'Delta' in spatial.frequencyViewer_Label.text()
+    for full in (False, True):
+        spatial.full_duration_btn.setChecked(full)
+        spatial.toggleFullDuration()
+        image = spatial.imageMapper.pixmap().toImage()
+        w, h = image.width(), image.height()
+        corners = [image.pixelColor(x, y).alpha() for x in (0, w - 1) for y in (0, h - 1)]
+        assert corners == [0 if arena == 'circle' else 255] * 4
+        assert [image.pixelColor(x, y).alpha() for x, y in ((w // 2, h // 2), (w // 2, 2), (2, h // 2))] == [255] * 3
+
+
+def test_round_map_holds_the_path():
+    from initialize_fMap import round_map_extent
+    angle = np.linspace(0, 2 * np.pi, 720)
+    x, y = 25 * np.cos(angle), 25 * np.sin(angle)
+    assert round_map_extent((-25, 25, -25, 25), x, y) == pytest.approx((-25, 25, -25, 25), abs=.01)
+    x, y = np.append(x, np.full(50, 20)), np.append(y, np.full(50, 20))      # beyond the circle, inside its box
+    assert round_map_extent((-25, 25, -25, 25), x, y)[1] == pytest.approx(np.hypot(20, 20), abs=.01)
+
+
+def test_graph_mode(app, spatial, tmp_path):
+    spatial.ppm, spatial.chunk_size = 485., 25              # chunks of 25, 25 and 10 s
+    render(app, spatial, write_recording(tmp_path, 'S1', seconds=60))
+    spatial.graph_mode_button.click()
+    axes = spatial.graph_canvas.axes
+    for full in (False, True, False):                      # full duration raised with a shorter last chunk
+        spatial.full_duration_btn.setChecked(full)
+        spatial.toggleFullDuration()
+        spatial.graph_canvas.draw()
+        size = spatial.graph_canvas.figure.bbox
+        for label in (axes.xaxis.label, axes.yaxis.label):  # were cut off
+            box = label.get_window_extent()
+            assert box.x0 >= 0 and box.y0 >= 0 and box.x1 <= size.x1 and box.y1 <= size.y1
+        assert len(axes.lines) == 1
+    first = spatial.imageMapper.pixmap().toImage()
+    spatial.next_chunk_btn.click()
+    spatial.graph_mode_button.click()                      # back to the map: of the chunk shown now
+    assert spatial.imageMapper.pixmap().toImage() == spatial.images[1].toImage() != first
+
+
+def test_power_of_an_eeg_file(app, spatial):
+    """No ripple bands at 250 Hz: the panel said 'No data available'."""
+    spatial.chunk_powers_data = {b: np.array([[p]], dtype=object)
+                                 for b, p in (('Delta', 1.), ('Theta', 3.), ('Ripple', np.nan))}
+    spatial.updatePowerDisplay(0)
+    assert '75.00%' in spatial.power_Label.toPlainText() and 'Ripple' not in spatial.power_Label.toPlainText()
+    spatial.updatePowerDisplayFull()
+    assert '75.00%' in spatial.power_Label.toPlainText()
 
 
 def test_changing_the_chunk_size_updates_label_and_keeps_the_width(app, spatial, tmp_path):
