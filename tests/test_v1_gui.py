@@ -76,6 +76,20 @@ def test_scrollbar_covers_the_whole_recording(gui, tmp_path):
     assert 30 < shown(gui)[0] < 30.5                       # jumped back to ~0.6 s
 
 
+def test_times_have_at_most_4_decimals(gui, tmp_path):
+    assert [M.ms_text(v) for v in (790.2083333333334, 500, 0.0, 1200000, .1)] == ['790.2083', '500', '0', '1200000', '0.1']
+    gui.import_set(write_recording(tmp_path, 'S1', seconds=60))
+    bar, steps = gui.mw.scrollbar, 0
+    while steps < 200:                                     # the rounded time must not move the bar off its sample
+        bar.triggerAction(QtWidgets.QAbstractSlider.SliderSingleStepAdd)
+        steps += 1
+        assert bar.value() == bar.sliderPosition() == steps * bar.singleStep()
+        assert len(gui.mw.current_time_object.text().partition('.')[2]) <= 4
+    gui.mw.show_event(790.2083333333334, 852.2916666666667)
+    assert (field(gui, 'Start Time').text(), field(gui, 'Stop Time').text()) == ('790.2083', '852.2917')
+    assert gui.mw.start_line.value() == pytest.approx(.7902083333333334, abs=1e-12)      # the mark stays exact
+
+
 def test_trace_labels_stay_in_view(gui, tmp_path):
     gui.import_set(write_recording(tmp_path, 'S1', seconds=60))
     assert [i.toPlainText() for i, _ in gui.mw.trace_labels] == ['4-12', 'Speed']
@@ -148,7 +162,7 @@ def test_selecting_an_event_marks_it_and_never_changes_the_window(gui, tmp_path)
     item = gui.sw.EOI.topLevelItem(2)
     item.setSelected(True)
     start, stop = float(item.text(1)), float(item.text(2))
-    assert (float(field(gui, 'Start Time').text()), float(field(gui, 'Stop Time').text())) == (start, stop)
+    assert field(gui, 'Start Time').text() == M.ms_text(start) and field(gui, 'Stop Time').text() == M.ms_text(stop)
     x0, x1 = shown(gui)
     assert x1 - x0 == pytest.approx(.5) and (x0 + x1) / 2 == pytest.approx((start + stop) / 2000, abs=.001)
     assert gui.mw.start_line.value() == pytest.approx(start / 1000)

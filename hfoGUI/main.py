@@ -32,6 +32,12 @@ def spatial_ppm_argument(ppm):
     text = repr(value)                       # every digit (':g' cut 485.1185 to 485.118)
     return text[:-2] if text.endswith('.0') else text
 
+def ms_text(ms):
+    """A time in ms as shown in the main window: at most 4 decimals, no trailing zeros (790.2083, 500)."""
+    text = f'{float(ms):.4f}'
+    return text.rstrip('0').rstrip('.')
+
+
 class Window(QtWidgets.QWidget):  # defines the window class (main window)
 
     def __init__(self):  # initializes the main window
@@ -457,7 +463,7 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
             self._confirmed_window = typed
             self.ChangeWindowSize()
         else:
-            self.graph_parameter_fields[self.i_windowsize, self.j_windowsize + 1].setText(f'{self.windowsize:g}')
+            self.graph_parameter_fields[self.i_windowsize, self.j_windowsize + 1].setText(ms_text(self.windowsize))
 
     def _typed_window(self):
         """The number in the Window Size field (ms), or None if it is blank / not a positive number."""
@@ -478,7 +484,7 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
         self.scrollbar.setPageStep(max(1, int(window / 3)))
         self.scrollbar.setSingleStep(max(1, int(window / 15)))
         if self.current_time is not None:
-            self.scrollbar.setValue(int(self.current_time / 1000 * self.SourceFs))
+            self.scrollbar.setValue(round(self.current_time / 1000 * self.SourceFs))
 
     def apply_view(self):
         """Show [Current Time, Current Time + Window Size]. Called when either changes; before version 1.0 a thread
@@ -501,7 +507,7 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
         """This method makes the current time field match the scrollbar"""
         if self.GraphLoaded:
             # sliderPosition: actionTriggered arrives before value() is updated
-            self.current_time_object.setText(str(self.scrollbar.sliderPosition() * 1000 / self.SourceFs))
+            self.current_time_object.setText(ms_text(self.scrollbar.sliderPosition() * 1000 / self.SourceFs))
 
     def changeCurrentGraph(self, source, *args):
         if not self.GraphLoaded:
@@ -516,7 +522,8 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
             except ValueError:
                 return
             if np.isfinite(time) and time >= 0:
-                self.scrollbar.setValue(int(min(time / 1000 * self.SourceFs, self.scrollbar.maximum())))
+                # nearest sample: the field shows a rounded time, which must not slip back by one sample
+                self.scrollbar.setValue(round(min(time / 1000 * self.SourceFs, self.scrollbar.maximum())))
                 self.apply_view()
 
     def set_parameters(self, mode):
@@ -703,7 +710,7 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
             if name in key:
                 field = self.graph_parameter_fields[i, j + 1]
                 field.blockSignals(True)
-                field.setText('' if value is None else str(value))
+                field.setText('' if value is None else ms_text(value))
                 field.blockSignals(False)
 
     def _mark_event(self, start, stop):
@@ -727,7 +734,7 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
         centre = (start + stop) / 2
         if self.GraphLoaded:
             self.get_parameters()
-            self.current_time_object.setText(str(max(np.round(centre - self.windowsize / 2), 0)))
+            self.current_time_object.setText(ms_text(max(np.round(centre - self.windowsize / 2), 0)))
             self._mark_event(start, stop)
         settings = getattr(self, 'graph_settings_window', None)
         if settings is not None:
@@ -747,7 +754,7 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
         if start is None or not np.isfinite(start) or start < 0:
             self._mark_event(None, None)
             return
-        self.current_time_object.setText(str(start))
+        self.current_time_object.setText(ms_text(start))
         self._mark_event(start, None)
 
     def plot_pos_trajectory(self, event_points=None):
