@@ -352,6 +352,7 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
 
     # Compute freq maps
     freq_maps = dict()
+    self.full_maps = dict()          # whole recording, for the Full Duration view (as `arena_geometry`: not returned)
     for key, value in freq_ranges.items():
         print(f"  → Computing {key} frequency maps...")
         self.signals.text_progress.emit("Computing mapping for " + key )
@@ -360,6 +361,8 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
                                 extent=map_extent, round_arena=round_arena)
         # Store maps using freq band name as keys
         freq_maps[key] = maps
+        self.full_maps[key] = full_duration_map(key, pos_x, pos_y, pos_t, seg_t, seg_pows, seg_valid, map_extent,
+                                                round_arena)
         progress_indicator += 1
         self.signals.progress.emit(progress_indicator*20)
     

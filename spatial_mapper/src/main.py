@@ -67,7 +67,7 @@ from matplotlib.figure import Figure
 from core.data_loaders import grab_position_data, grab_lfp
 from core.processors.Tint_Matlab import speed2D
 from core.processors.spectral_functions import (
-    FREQ_RANGES, speed_gate_requested,
+    FREQ_RANGES, speed_gate_requested, map_pixmap,
     speed_bins,
     finite_band_percentages,
     export_binned_analysis_to_csv as _export_binned_analysis_to_csv,
@@ -1652,9 +1652,7 @@ class frequencyPlotWindow(QWidget):
         speed_Label.setText("Speed filter (optional)")
         window_Label.setText("Window type")
         session_Label.setText("Current session")
-        low, high = FREQ_RANGES[self.frequencyBand]
-        self.frequencyViewer_Label.setText(f"Frequency map<br><span style='font-size:12pt'>{self.frequencyBand} "
-                                           f"({low}-{high} Hz)</span>")
+        self._updateMapLabel(False)
         self.graph_Label.setText("Power spectrum graph")
         self.tracking_Label.setText("Animal tracking")
         self.tracking_Label.setWordWrap(True)      # its second line names the arena shape and must not widen the window
@@ -2411,16 +2409,7 @@ class frequencyPlotWindow(QWidget):
         if self.images is not None and len(self.images) > 0:
             try:
                 freq_map_path = os.path.join(out_dir, f"{base_name}_FrequencyMap_FullDuration.png")
-                avg_pixmap = self._calculate_average_pixmap(self.images)
-                
-                # Convert QPixmap to QImage and scale to double size for better quality
-                qimage = avg_pixmap.toImage()
-                original_width = qimage.width()
-                original_height = qimage.height()
-                scaled_image = qimage.scaled(original_width * 2, original_height * 2, 
-                                             Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                scaled_pixmap = QPixmap.fromImage(scaled_image)
-                scaled_pixmap.save(freq_map_path)
+                self._save_full_map(freq_map_path)
                 saved_files.append(freq_map_path)
             except Exception as e:
                 print(f"Could not save frequency map: {e}")
@@ -2643,6 +2632,7 @@ class frequencyPlotWindow(QWidget):
         self.chunk_index = value 
         
         is_full = hasattr(self, 'full_duration_btn') and self.full_duration_btn.isChecked()
+        self._updateMapLabel(is_full)
         
         # If we have data to plot, plot the graph
         if self.plot_flag:
@@ -2695,8 +2685,7 @@ class frequencyPlotWindow(QWidget):
         # Else if we have maps to plot, plot the frequency maps    
         elif self.images is not None:
             if is_full:
-                avg_pixmap = self._calculate_average_pixmap(self.images)
-                self.imageMapper.setPixmap(avg_pixmap)
+                self.imageMapper.setPixmap(self._full_map_pixmap())
             else:
                 self.imageMapper.setPixmap(self.images[value] if self._chunk_has_power(value)
                                            else self._blank_map(self.images[value]))
@@ -3052,30 +3041,45 @@ class frequencyPlotWindow(QWidget):
                     ax.text(xc, yc, f"{int(cnt)}", fontsize=7, ha='center', va='center', color='red',
                             bbox=dict(boxstyle='round,pad=0.15', facecolor='white', alpha=0.6, linewidth=0))
 
-    def _calculate_average_pixmap(self, pixmaps):
-        '''Average a list of QPixmaps'''
-        if not pixmaps: return QPixmap()
-        try:
-            # Use RGBA8888 for consistent 4-byte alignment to avoid stride/skew issues
-            img0 = pixmaps[0].toImage().convertToFormat(QImage.Format_RGBA8888)
-            w, h = img0.width(), img0.height()
-            ptr = img0.bits()
-            ptr.setsize(h * w * 4)
-            arr_sum = np.frombuffer(ptr, np.uint8).reshape((h, w, 4)).astype(np.float32)
-            
-            for i in range(1, len(pixmaps)):
-                img = pixmaps[i].toImage().convertToFormat(QImage.Format_RGBA8888)
-                ptr = img.bits()
-                ptr.setsize(h * w * 4)
-                arr_sum += np.frombuffer(ptr, np.uint8).reshape((h, w, 4)).astype(np.float32)
-            
-            arr_avg = (arr_sum / len(pixmaps)).astype(np.uint8)
-            result_img = QImage(arr_avg.data, w, h, w * 4, QImage.Format_RGBA8888)
-            return QPixmap.fromImage(result_img.copy())
-        except Exception as e:
-            print(f"Error averaging pixmaps: {e}")
-            return pixmaps[0]
-    
+    def _full_map_pixmap(self):
+        '''Map of the whole recording (see full_duration_map)'''
+        full = self.full_maps[self.frequencyBand]
+        scale = full['red'] if full['red'] > 0 else 1.0
+        return map_pixmap(full['power'] / scale, full['extent'], full['round_arena'])
+
+    def _save_full_map(self, path):
+        '''Map of the whole recording with its colour scale and axes, as PNG'''
+        full = self.full_maps[self.frequencyBand]
+        fig = Figure(figsize=(7, 6), dpi=200, layout='constrained')
+        FigureCanvasQTAgg(fig)
+        ax = fig.add_subplot(111)
+        power, colours = np.ma.masked_invalid(full['power']), matplotlib.colormaps['jet'].with_extremes(bad=UNVISITED_COLOR)
+        min_x, max_x, min_y, max_y = full['extent']
+        image = ax.imshow(power, cmap=colours, vmin=0, vmax=full['red'] if full['red'] > 0 else 1, extent=full['extent'],
+                          interpolation='nearest')
+        if full['round_arena']:
+            image.set_clip_path(Ellipse(((min_x + max_x) / 2, (min_y + max_y) / 2), max_x - min_x, max_y - min_y,
+                                        transform=ax.transData))
+            for spine in ax.spines.values():
+                spine.set_visible(False)
+        ax.set_aspect('equal')
+        ax.set_xlabel('X (cm)')
+        ax.set_ylabel('Y (cm)')
+        low, high = FREQ_RANGES[self.frequencyBand]
+        ax.set_title(f'{self.frequencyBand} power ({low}-{high} Hz), whole recording (grey: hardly or never visited)', fontsize=10)
+        fig.colorbar(image, ax=ax, extend='max', label='Mean power (µV²)')
+        fig.savefig(path)
+
+    def _updateMapLabel(self, is_full):
+        '''Heading of the frequency map: the band and, for the full duration, what the colours mean'''
+        low, high = FREQ_RANGES[self.frequencyBand]
+        text = f"{self.frequencyBand} ({low}-{high} Hz)"
+        full = (getattr(self, 'full_maps', None) or {}).get(self.frequencyBand)
+        if is_full and full and full['red'] > 0:
+            red = f"{full['red']:,.0f}" if full['red'] >= 100 else f"{full['red']:.3g}"
+            text += f"<br>blue 0, dark red {red} µV² or more"
+        self.frequencyViewer_Label.setText(f"Frequency map<br><span style='font-size:12pt'>{text}</span>")
+
     # ------------------------------------------- #  
     
     def progressBar(self, n):
@@ -3342,6 +3346,7 @@ class frequencyPlotWindow(QWidget):
         self.freq_dict = data[0]
         self.plot_data = data[1]
         self.images = self.freq_dict[self.frequencyBand]
+        self.full_maps = getattr(getattr(self, 'worker', None), 'full_maps', None)
         self.pos_t = data[2]
         self.scaling_factor_crossband = data[3]
         self.chunk_powers_data = data[4]

@@ -493,6 +493,34 @@ def test_round_map_holds_the_path():
     assert round_map_extent((-25, 25, -25, 25), x, y)[1] == pytest.approx(np.hypot(20, 20), abs=.01)
 
 
+def test_full_duration_map_shows_power_not_visits(app, spatial, tmp_path):
+    """Two halves with power 1 and 3, the second one visited in one chunk of six only."""
+    from initialize_fMap import full_duration_map
+    t = np.arange(0, 60, .02)
+    right = t >= 50
+    x = np.where(right, 30, 10) + 8 * np.sin(t * 7)
+    y = 20 * np.sin(t * 1.3)
+    seg_t = np.arange(.5, 59.6, .5)
+    full = full_duration_map('Theta', x, y, t, seg_t, {'Theta': np.where(seg_t >= 50, 3., 1.)},
+                             np.ones(len(seg_t), bool), (0, 40, -20, 20))
+    power = full['power']
+    assert np.nanmedian(power[:, 10:40]) == pytest.approx(1, abs=.05)
+    assert np.nanmedian(power[:, 60:90]) == pytest.approx(3, abs=.05) and full['red'] == pytest.approx(3, abs=.05)
+    none = full_duration_map('Theta', x, y, t, seg_t, {'Theta': seg_t}, np.zeros(len(seg_t), bool), (0, 40, -20, 20))
+    assert np.isnan(none['power']).all()
+    spatial.full_maps = {'Delta': none}                    # nothing passed the speed filter: all grey, no error
+    image = spatial._full_map_pixmap().toImage()
+    assert image.pixelColor(50, 50).name() == SP.UNVISITED_COLOR
+    spatial.full_maps = {'Delta': full}
+    for name in ('full.png', 'none.png'):
+        spatial._save_full_map(str(tmp_path / name))
+        spatial.full_maps = {'Delta': none}
+        assert (tmp_path / name).stat().st_size > 10000
+    spatial.full_maps = {'Delta': full}
+    spatial._updateMapLabel(True)
+    assert 'dark red 3 µV² or more' in spatial.frequencyViewer_Label.text()
+
+
 def test_graph_mode(app, spatial, tmp_path):
     spatial.ppm, spatial.chunk_size = 485., 25              # chunks of 25, 25 and 10 s
     render(app, spatial, write_recording(tmp_path, 'S1', seconds=60))

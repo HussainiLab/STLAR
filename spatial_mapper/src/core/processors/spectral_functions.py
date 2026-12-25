@@ -161,7 +161,7 @@ def compute_tracking_chunks(pos_x, pos_y, pos_t, chunk_size, n_chunks=None):
 # =========================================================================== #
 
 def compute_freq_map_arrays(freq_range, pos_x, pos_y, pos_t, n_chunks, chunk_size, seg_t, seg_pows,
-                            seg_valid=None, segment_s=1.0, map_res=100, extent=None):
+                            seg_valid=None, segment_s=1.0, map_res=100, extent=None, raw=False):
     """
     Per-chunk spatial maps of band power as float arrays (map_res x map_res, rotated for display,
     smoothed as sum/occupancy like a firing-rate map, scaled 0-1 by the maximum over ALL chunks so brightness is comparable across chunks).
@@ -174,6 +174,8 @@ def compute_freq_map_arrays(freq_range, pos_x, pos_y, pos_t, n_chunks, chunk_siz
 
     extent: (min_x, max_x, min_y, max_y) of the map; default the range of pos_x/pos_y. Pass the full
     trajectory's range so speed-gated maps keep the same geometry.
+
+    raw: return the mean power itself (uV^2), NaN where the animal was not recorded, instead of 0-1.
     """
     x = np.asarray(pos_x, dtype=float).ravel(); y = np.asarray(pos_y, dtype=float).ravel()
     t = np.asarray(pos_t, dtype=float).ravel()
@@ -206,11 +208,33 @@ def compute_freq_map_arrays(freq_range, pos_x, pos_y, pos_t, n_chunks, chunk_siz
         # smooth numerator and occupancy separately, then divide (as for firing-rate maps), so that
         # unvisited zero pixels do not dilute isolated visited ones
         tot_s = cv2.filter2D(tot, -1, kernel); cnt_s = cv2.filter2D(cnt, -1, kernel)
-        fmap = np.divide(tot_s, cnt_s, out=np.zeros_like(tot_s), where=cnt_s > 1e-3 * max(cnt_s.max(), 1e-12))
+        visited = cnt_s > 1e-3 * max(cnt_s.max(), 1e-12)
+        if raw:
+            maps.append(np.rot90(np.divide(tot_s, cnt_s, out=np.full_like(tot_s, np.nan), where=visited)))
+            continue
+        fmap = np.divide(tot_s, cnt_s, out=np.zeros_like(tot_s), where=visited)
         sm = np.rot90(fmap)
         vmax = max(vmax, float(sm.max()))
         maps.append(sm)
+    if raw:
+        return maps
     return [mp / vmax if vmax > 0 else mp for mp in maps]
+
+
+def full_duration_map(freq_range, pos_x, pos_y, pos_t, seg_t, seg_pows, seg_valid, extent, round_arena=False):
+    """Band power map of the whole recording: every pixel is the mean power of all frames recorded there.
+
+    'red' is the power drawn in the darkest red, the 95th percentile of the map: the colours run from 0 to it, so that
+    one hot spot does not turn the rest blue. (The GUI used to average the COLOURS of the chunk maps, in which places
+    not visited were blue: the fewer chunks a place was visited in, the bluer it became, whatever its power.)
+    """
+    power = compute_freq_map_arrays(freq_range, pos_x, pos_y, pos_t, 1, np.inf, seg_t, seg_pows, seg_valid=seg_valid,
+                                    extent=extent, raw=True)[0]
+    if round_arena:
+        power = np.where(round_mask(*power.shape) > 0, power, np.nan)
+    known = power[np.isfinite(power)]
+    return dict(power=power, red=float(np.percentile(known, 95)) if len(known) else np.nan, extent=extent,
+                round_arena=round_arena)
 
 
 def round_map_extent(extent, pos_x, pos_y):
@@ -232,6 +256,26 @@ def round_mask(height, width):
     return np.uint8(np.clip((1 - r) * min(height, width) / 2 + .5, 0, 1) * 255)
 
 
+def map_pixmap(arr, extent, round_arena=False):
+    """QPixmap of a map scaled 0-1 (above 1: darkest red), in the proportions of the extent; NaN is grey."""
+    min_x, max_x, min_y, max_y = extent
+    map_res = arr.shape[0]
+    width, height = abs(max_x - min_x), abs(max_y - min_y)
+    ratio = (width / height) if (width and height) else 1.0
+    x_resize = int(np.ceil(map_res * ratio)) if ratio > 1 else map_res
+    y_resize = int(np.ceil(map_res / ratio)) if ratio < 1 else map_res
+    unknown = np.isnan(arr)
+    img = cv2.resize(np.where(unknown, 0, arr), dsize=(x_resize, y_resize), interpolation=cv2.INTER_CUBIC)
+    rgba = np.uint8(cm.jet(img) * 255)
+    if unknown.any():
+        grey = cv2.resize(np.uint8(unknown), dsize=(x_resize, y_resize), interpolation=cv2.INTER_NEAREST) > 0
+        rgba[grey, :3] = [int(UNVISITED_COLOR[i:i + 2], 16) for i in (1, 3, 5)]
+    h, w, _ = rgba.shape
+    if round_arena:
+        rgba[..., 3] = round_mask(h, w)
+    return QPixmap.fromImage(QImage(rgba.data, w, h, 4 * w, QImage.Format_RGBA8888).copy())
+
+
 def compute_freq_map(self, freq_range: str, pos_x: np.ndarray, pos_y: np.ndarray, pos_t: np.ndarray,
                      fs: int, chunks: list, chunk_size: int, **kwargs) -> list:
     """
@@ -248,20 +292,8 @@ def compute_freq_map(self, freq_range: str, pos_x: np.ndarray, pos_y: np.ndarray
     arrays = compute_freq_map_arrays(freq_range, pos_x, pos_y, pos_t, len(chunks), chunk_size, seg_t, seg_pows,
                                      seg_valid=kwargs.get('seg_valid'), map_res=map_res,
                                      extent=kwargs.get('extent'))
-    min_x, max_x, min_y, max_y = kwargs.get('extent') or (np.min(pos_x), np.max(pos_x), np.min(pos_y), np.max(pos_y))
-    width, height = abs(max_x - min_x), abs(max_y - min_y)
-    ratio = (width / height) if (width and height) else 1.0
-    x_resize = int(np.ceil(map_res * ratio)) if ratio > 1 else map_res
-    y_resize = int(np.ceil(map_res / ratio)) if ratio < 1 else map_res
-    maps = []
-    for arr in arrays:
-        img = cv2.resize(arr, dsize=(x_resize, y_resize), interpolation=cv2.INTER_CUBIC)
-        rgba = np.uint8(cm.jet(img) * 255)
-        h, w, _ = rgba.shape
-        if kwargs.get('round_arena'):
-            rgba[..., 3] = round_mask(h, w)
-        maps.append(QPixmap.fromImage(QImage(rgba.data, w, h, 4 * w, QImage.Format_RGBA8888).copy()))
-    return maps
+    extent = kwargs.get('extent') or (np.min(pos_x), np.max(pos_x), np.min(pos_y), np.max(pos_y))
+    return [map_pixmap(arr, extent, kwargs.get('round_arena')) for arr in arrays]
     
 # =========================================================================== #
 
