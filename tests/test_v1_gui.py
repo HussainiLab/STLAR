@@ -457,6 +457,7 @@ def test_chunk_without_data_says_why(app, spatial, tmp_path, monkeypatch):
         maps.append(spatial.imageMapper.pixmap().toImage())
     assert spatial.slider.value() == 2
     assert 'Theta' in texts[0] and '5-100 cm/s for only 5 s' in texts[1] and 'no tracking in this chunk' in texts[2]
+    assert all('Theta' in text for text in texts)           # the bands can be chosen all the same
     middle = maps[0].width() // 2
     assert maps[0].pixelColor(middle, middle).name() != SP.UNVISITED_COLOR == maps[1].pixelColor(middle, middle).name()
     spatial.full_duration_btn.click()                      # was 'No data available' as soon as one chunk had none
@@ -539,6 +540,41 @@ def test_graph_mode(app, spatial, tmp_path):
     spatial.next_chunk_btn.click()
     spatial.graph_mode_button.click()                      # back to the map: of the chunk shown now
     assert spatial.imageMapper.pixmap().toImage() == spatial.images[1].toImage() != first
+
+
+def test_click_on_a_band_shows_its_map(app, spatial, tmp_path, monkeypatch):
+    from PyQt5 import QtTest
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'information', staticmethod(lambda *a, **k: None))
+    spatial.ppm, spatial.chunk_size = 485., 30
+    render(app, spatial, write_recording(tmp_path, 'S1', seconds=60))
+    panel = spatial.power_Label
+    app.processEvents()
+
+    def click(band, x=60):
+        y = next(y for y in range(0, panel.height(), 2) if panel.anchorAt(QtCore.QPoint(x, y)) == band)
+        QtTest.QTest.mouseClick(panel.viewport(), QtCore.Qt.LeftButton, pos=QtCore.QPoint(x, y))
+
+    def drawn():
+        return spatial.imageMapper.pixmap().toImage()
+    for band in ('Ripple', 'Fast Ripple', 'Low Gamma', 'Delta', 'Theta'):
+        click(band)
+        assert spatial.frequencyBand == band and band in spatial.frequencyViewer_Label.text()
+        assert drawn() == spatial.freq_dict[band][0].toImage()
+        assert [line for line in panel.toPlainText().splitlines() if '►' in line] and panel.toPlainText().count('►') == 1
+    spatial.next_chunk_btn.click()                         # the choice stays: next chunk, full duration, next session
+    assert drawn() == spatial.freq_dict['Theta'][1].toImage()
+    spatial.full_duration_btn.click()
+    assert drawn() == spatial._full_map_pixmap().toImage() and 'Theta' in spatial.frequencyViewer_Label.text()
+    spatial.graph_mode_button.click()
+    click('Beta')                                          # from Graph mode: back to the maps
+    assert not spatial.plot_flag and spatial.frequencyBand == 'Beta' and drawn() == spatial._full_map_pixmap().toImage()
+    spatial.saveClicked(str(tmp_path))
+    click('Low Gamma')
+    spatial.saveClicked(str(tmp_path))                     # one picture per band, not overwritten
+    assert sorted(p.name for p in tmp_path.glob('*FrequencyMap*')) == [
+        'S1_FrequencyMap_Beta_FullDuration.png', 'S1_FrequencyMap_LowGamma_FullDuration.png']
+    render(app, spatial, write_recording(tmp_path, 'S2', seconds=30, seed=1))
+    assert spatial.frequencyBand == 'Low Gamma' and spatial.images is spatial.freq_dict['Low Gamma']
 
 
 def test_power_of_an_eeg_file(app, spatial):

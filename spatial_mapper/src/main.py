@@ -176,8 +176,8 @@ def no_data_reason(chunk, tracking_data, speed_gate=None):
         return f"No data: no tracking in this chunk passes the speed filter ({speeds})."
     steps = np.concatenate([np.diff(t) for t in times if len(t) > 1] or [np.zeros(0)])
     seconds = frames * float(np.median(steps)) if len(steps) else 0
-    return (f"No data: in this chunk the animal's speed was {speeds} for only {seconds:.0f} s in total, and never long "
-            f"enough at a stretch (at least 1 s is needed). Use a longer chunk or a wider speed filter.")
+    return (f"No data: the animal's speed was {speeds} for only {seconds:.0f} s of this chunk, and never for a full "
+            f"second at a stretch. Use a longer chunk or a wider speed filter.")
 
 
 def rendered_setting(window, name):
@@ -1586,8 +1586,9 @@ class frequencyPlotWindow(QWidget):
         # window, which grew far beyond the screen after a (re-)render
         self.progressBar_Label.setWordWrap(True)
         self.progressBar_Label.setFixedWidth(150)
-        self.power_Label = QTextEdit()
-        self.power_Label.setReadOnly(True)
+        self.power_Label = QTextBrowser()
+        self.power_Label.setOpenLinks(False)
+        self.power_Label.anchorClicked.connect(self.bandClicked)
         self.power_Label.setWordWrapMode(True)
         self.power_Label.setMaximumHeight(150)
         self.frequencyViewer_Label = QLabel()
@@ -1685,7 +1686,7 @@ class frequencyPlotWindow(QWidget):
         
         # Set fixed width and height for power display to fit all bands on single lines
         self.power_Label.setFixedWidth(380)
-        self.power_Label.setFixedHeight(220)
+        self.power_Label.setFixedHeight(250)
         
         # Resize widgets to fixed width
         resizeWidgets = [windowTypeBox, chunkSizeTextBox, speedTextBox, self.ppmTextBox, 
@@ -2408,7 +2409,7 @@ class frequencyPlotWindow(QWidget):
             saved_files.append(geometry_file)
         if self.images is not None and len(self.images) > 0:
             try:
-                freq_map_path = os.path.join(out_dir, f"{base_name}_FrequencyMap_FullDuration.png")
+                freq_map_path = os.path.join(out_dir, f"{base_name}_FrequencyMap_{self.frequencyBand.replace(' ', '')}_FullDuration.png")
                 self._save_full_map(freq_map_path)
                 saved_files.append(freq_map_path)
             except Exception as e:
@@ -2517,47 +2518,57 @@ class frequencyPlotWindow(QWidget):
         
     # ------------------------------------------- #  
     
+    def _availableBands(self):
+        '''Bands this recording has (an .eeg file has no ripple bands)'''
+        return [band for band in FREQ_RANGES if band in (self.chunk_powers_data or {})
+                and any(np.isfinite(float(p[0])) for p in self.chunk_powers_data[band])]
+
+    def _showPowers(self, title, band_powers, reason):
+        '''Power panel: one clickable row per band (a click shows its map), with its share of the summed bands. Without
+        power the reason is shown above the bands.'''
+        total_power = sum(band_powers.values())
+        html = f"<b>{title}</b><br>" if total_power > 0 else f"{reason}<br>"
+        html += "<span style='color:#666'>Click a band to show its map:</span><table cellspacing='0' cellpadding='2'>"
+        for band in self._availableBands():
+            low, high = FREQ_RANGES[band]
+            selected = band == self.frequencyBand
+            name = f"{band} ({low}-{high} Hz)" + (':' if total_power > 0 else '')
+            share = 100 * band_powers.get(band, 0) / total_power if total_power > 0 else None
+            row = [name]
+            if share is not None:
+                full, half = divmod(int(round(share / 5)), 2)                  # one block: 10 %
+                row += [f"{share:.2f}%", '█' * full + '▌' * half]
+            if selected:
+                row[:2] = [f"<b>{cell}</b>" for cell in row[:2]]
+            colours = ('#000', '#000', '#2E86AB')
+            row = ['►' if selected else ''] + [f"<a href='{band}' style='color:{colour}; text-decoration:none'>{cell}</a>"
+                                               for cell, colour in zip(row, colours)]
+            html += (f"<tr{' bgcolor=#FEF3C7' if selected else ''}><td width='12'>" + "</td><td>".join(row) + "</td></tr>")
+        self.power_Label.setHtml(html + "</table>")
+        # all bands in view, also with a large screen font
+        self.power_Label.setFixedHeight(int(np.clip(self.power_Label.document().size().height() + 6, 250, 345)))
+
+    def bandClicked(self, url):
+        '''A band was clicked in the power panel: show its map (also from Graph mode)'''
+        self.frequencyBand = url.toString()
+        self.images = self.freq_dict[self.frequencyBand]
+        if self.plot_flag:
+            self.graph_mode_button.click()              # draws the map
+        else:
+            self.sliderChanged(self.chunk_index)
+
     def updatePowerDisplay(self, chunk_index):
         '''
-            Update the power label to show all frequency bands with ranges and their 
-            percentages for the current time chunk.
+            Update the power panel with all frequency bands and their percentages for the current time chunk.
         '''
         if self.chunk_powers_data is None:
             return
-        
-        # Define frequency bands with ranges
-        freq_band_ranges = {
-            'Delta': '1-3 Hz',
-            'Theta': '4-12 Hz',
-            'Beta': '13-20 Hz',
-            'Low Gamma': '35-55 Hz',
-            'High Gamma': '65-120 Hz',
-            'Ripple': '80-250 Hz',
-            'Fast Ripple': '250-500 Hz'
-        }
-        freq_bands = list(freq_band_ranges.keys())
-        
-        # Calculate total power across all bands for this chunk
-        total_power = 0
         band_powers = {}
-        for band in freq_bands:
-            if band in self.chunk_powers_data and chunk_index < len(self.chunk_powers_data[band]):
-                power = float(self.chunk_powers_data[band][chunk_index][0])
-                if np.isfinite(power):          # an .eeg file has no ripple bands: show the others
-                    band_powers[band] = power
-                    total_power += power
-        
-        # Build the display text with all bands, ranges, and their percentages
-        if total_power > 0:
-            display_text = "<b>Power Distribution:</b><br>"
-            for band in freq_bands:
-                if band in band_powers:
-                    percentage = (band_powers[band] / total_power) * 100
-                    freq_range = freq_band_ranges[band]
-                    display_text += f"{band} ({freq_range}): {percentage:.2f}%<br>"
-            self.power_Label.setHtml(display_text)
-        else:
-            self.power_Label.setPlainText(no_data_reason(chunk_index, self.tracking_data, self._speed_gate()))
+        for band, powers in self.chunk_powers_data.items():
+            if chunk_index < len(powers) and np.isfinite(float(powers[chunk_index][0])):
+                band_powers[band] = float(powers[chunk_index][0])
+        self._showPowers("Power Distribution:", band_powers,
+                         no_data_reason(chunk_index, self.tracking_data, self._speed_gate()))
     
     # ------------------------------------------- #
 
@@ -2583,40 +2594,15 @@ class frequencyPlotWindow(QWidget):
     
     def updatePowerDisplayFull(self):
         '''
-            Update the power label to show average power distribution over the full duration.
+            Update the power panel with the power distribution over the full duration. Chunks without data (NaN: nothing
+            passed the speed filter) are left out; one of them made the whole recording 'No data available'.
         '''
         if self.chunk_powers_data is None:
             return
-        
-        freq_band_ranges = {
-            'Delta': '1-3 Hz', 'Theta': '4-12 Hz', 'Beta': '13-20 Hz',
-            'Low Gamma': '35-55 Hz', 'High Gamma': '65-120 Hz',
-            'Ripple': '80-250 Hz', 'Fast Ripple': '250-500 Hz'
-        }
-        freq_bands = list(freq_band_ranges.keys())
-        
-        total_power = 0
-        band_powers = {}
-        
-        for band in freq_bands:
-            if band in self.chunk_powers_data:
-                # chunks without data (NaN: nothing passed the speed filter) are left out; one of them made the whole
-                # recording 'No data available'
-                vals = np.array([float(x[0]) for x in self.chunk_powers_data[band]])
-                if np.isfinite(vals).any():
-                    band_powers[band] = float(vals[np.isfinite(vals)].sum())
-                    total_power += band_powers[band]
-        
-        if total_power > 0:
-            display_text = "<b>Full Duration Power Distribution:</b><br>"
-            for band in freq_bands:
-                if band in band_powers:
-                    percentage = (band_powers[band] / total_power) * 100
-                    freq_range = freq_band_ranges[band]
-                    display_text += f"{band} ({freq_range}): {percentage:.2f}%<br>"
-            self.power_Label.setHtml(display_text)
-        else:
-            self.power_Label.setPlainText("No data: nothing in this recording passes the speed filter for at least 1 s.")
+        band_powers = {band: sum(float(p[0]) for p in self.chunk_powers_data[band] if np.isfinite(float(p[0])))
+                       for band in self._availableBands()}
+        self._showPowers("Full Duration Power Distribution:", band_powers,
+                         "No data: nothing in this recording passes the speed filter for at least 1 s.")
 
     # ------------------------------------------- #
     
@@ -3345,11 +3331,14 @@ class frequencyPlotWindow(QWidget):
         # Support both legacy (6-tuple) and new (7-tuple with binned_data)
         self.freq_dict = data[0]
         self.plot_data = data[1]
+        self.chunk_powers_data = data[4]
+        available = self._availableBands()
+        if available and self.frequencyBand not in available:      # e.g. Ripple was shown and this is an .eeg file
+            self.frequencyBand = available[0]
         self.images = self.freq_dict[self.frequencyBand]
         self.full_maps = getattr(getattr(self, 'worker', None), 'full_maps', None)
         self.pos_t = data[2]
         self.scaling_factor_crossband = data[3]
-        self.chunk_powers_data = data[4]
         self.tracking_data = data[5]
         self.binned_data = data[6] if len(data) > 6 else None
         self.arena_geometry = getattr(getattr(self, 'worker', None), 'arena_geometry', None)
