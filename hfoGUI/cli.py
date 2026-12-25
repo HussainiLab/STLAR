@@ -14,6 +14,7 @@ from .core.Score import hilbert_detect_events
 from .core.Detector import (ste_detect_events, ste_default_max_freq, mni_detect_events, dl_detect_events, consensus_detect_events,
                             dl_peak_validate, dl_classify_segments, check_mni_parameters)
 from .core.Tint_Matlab import ReadEEG, bits2uV, TintException
+from .core.version import version
 from .core.detection_defaults import HILBERT, MERGE_GAP_MS, merge_events, region_presets, DL as DL_DEF, \
     PEAK_VALIDATION, STE as STE_DEF, MNI as MNI_DEF, RMS_PERCENTILE as RMS_PCT_DEF
 from .batch_status import (BatchReport, BatchExit, MissingDependencyError, InputError, UsageError, EXIT_OK, EXIT_PARTIAL,
@@ -683,6 +684,7 @@ def _save_results(events, params, data_path, set_path, args, method_tag, merge=T
         serializable_params = _json_safe(params)
         # the analysed recording, so metrics-batch can find its duration without --data
         serializable_params.setdefault('source_file', Path(data_path).resolve().as_posix())
+        serializable_params['stlar_version'] = version
         json.dump(serializable_params, f, indent=2, allow_nan=False)
 
     # Generate IDs

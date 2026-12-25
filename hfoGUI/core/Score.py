@@ -19,6 +19,7 @@ from core.GUI_Utils import Worker
 import pandas as pd
 import core.filtering as filt
 from core.Detector import ste_detect_events, ste_default_max_freq, mni_detect_events, dl_detect_events
+from .version import version
 from .detection_defaults import (HILBERT as _HIL_DEF, PEAK_VALIDATION as _PV_DEF, merge_events as _merge_events,
                                  MERGE_GAP_MS as _MERGE_GAP_MS, region_presets as _region_presets, DL as _DL_DEF,
                                  STE as _STE_DEF, MNI as _MNI_DEF, RMS_PERCENTILE as _RMS_PCT_DEF)
@@ -4582,7 +4583,8 @@ def _process_detection_results(self, EOIs, merge=True):
 
 def _save_generic_settings(self, method_tag, settings_dict):
     """Record a run's settings in <session>/HFOScores/<session>/<session>_<TAG>_settings[_N].txt and point
-    self.settings_fname at it (an existing file with identical settings is reused)."""
+    self.settings_fname at it (an existing file with identical settings and STLAR version is reused)."""
+    settings_dict = dict(settings_dict, stlar_version=version)
     try:
         session_path, set_filename = os.path.split(self.mainWindow.current_set_filename)
         session = os.path.splitext(set_filename)[0]
@@ -4650,6 +4652,7 @@ def _prepare_pyhfo_settings(self):
             'use_artifact_model': True,
             'use_spike_model': True,
             'use_epileptogenic_model': True,
+            'stlar_version': version,
         }
         with open(fname, 'w') as f:
             json.dump(settings, f)

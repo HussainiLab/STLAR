@@ -744,7 +744,7 @@ Examples:
         default=None,
         metavar="CM",
         help="Physical arena size in cm: --arena circle D (diameter) or --arena square W [H] "
-             "(e.g. LEC/AD-LFP box: --arena square --arena-size-cm 40 40 with --ppm 485). Bins and map "
+             "(e.g. a 45-cm round arena: --arena circle --arena-size-cm 45). Bins and map "
              "extent are then fixed to the physical arena, centred on the .pos tracking window "
              "(window_min/max_x/y; falls back to the trajectory-range midpoint with a warning), instead "
              "of being stretched over the tracked range. Default: trajectory-derived geometry (unchanged)"

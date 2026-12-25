@@ -13,7 +13,7 @@ import contextlib
 import datetime
 
 from .processors import filtering as filt
-from .processors.Tint_Matlab import getpos, centerBox, remBadTrack, find_tetrodes, bits2uV, _axona_lfp_kind
+from .processors.Tint_Matlab import getpos, centerBox, remBadTrack, find_tetrodes, bits2uV, _axona_lfp_kind, ReadEEG
 from .arena_geometry import read_pos_header, header_ppm, PPM_SOURCE_USER, PPM_SOURCE_HEADER
 
 # ============================================================================== # 
@@ -213,6 +213,21 @@ def grab_lfp(filename, notch=60):
     m = filt.dcblock(m, 0.1, Fs)  # removes DC Offset
     m = filt.notch_filt(m, Fs, freq=notch, band=10, order=3)  # removes 60 (or 50 Hz)
     return m, Fs
+
+
+def zero_padding_s(filename):
+
+    """
+        Seconds of exact zeros at the end of a recorded .eeg/.egf trace (Axona pads most .egf files with 1 s).
+        Read from the raw samples: filtering leaves a small ripple there. 0 if the file cannot be read.
+    """
+
+    try:
+        samples, fs = ReadEEG(filename)
+    except (OSError, ValueError):
+        return 0.0
+    recorded = np.flatnonzero(samples)
+    return (len(samples) - (recorded[-1] + 1 if len(recorded) else 0)) / float(fs)
 
 
 def chunk_signal(m, Fs, chunk_size=10, chunk_overlap=0, label=''):

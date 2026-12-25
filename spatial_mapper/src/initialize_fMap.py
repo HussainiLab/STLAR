@@ -4,13 +4,15 @@ Created on Thu May 20 15:47:42 2021
 @author: vajramsrujan
 """
 
+import os
+
 import numpy as np
 
 from math import floor, ceil
 from matplotlib import cm
 from scipy.signal import welch
 from matplotlib import pyplot as plt
-from core.data_loaders import grab_position_data, grab_lfp, chunk_signal
+from core.data_loaders import grab_position_data, grab_lfp, chunk_signal, zero_padding_s
 from core.processors.Tint_Matlab import get_active_eeg, remEEGShift, ReadEEG, bits2uV, speed2D
 from core.processors.spectral_functions import *
 from core.processors.spectral_functions import _attach_geometry
@@ -205,7 +207,7 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
 
     # Validate correct files are chosen
     for file in files:
-        extension = file.split(sep='.')[1]
+        extension = os.path.splitext(file)[1].lower()
         if 'pos' in extension:
             pos_file = file
         else:
@@ -299,6 +301,12 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
     print("  → Computing scaling factors and powers...")
     # Grab scaling factors. We compute this outside the loop since we only need it once. 
     scaling_factor_perBand, scaling_factor_crossband, chunk_pows_perBand, plot_data = compute_scaling_and_tPowers(self, window_type, pos_x, pos_y, pos_t, chunks, fs)
+
+    # Axona ends most .egf files with 1 s of zeros. A last chunk with less than one spatial segment of
+    # recorded signal has no meaningful power: report it as unavailable, not as almost zero.
+    if len(chunks[-1]) / float(fs) - zero_padding_s(electrophys_file) < SPATIAL_SEGMENT_S:
+        for pows in chunk_pows_perBand.values():
+            pows[-1, 0] = np.nan
 
     print("  → Computing position-resolved band power...")
     seg_t, seg_pows = segment_band_powers(signal_data, fs, FREQ_RANGES, segment_s=SPATIAL_SEGMENT_S)

@@ -11,7 +11,7 @@ authors:
   - family-names: Hussaini
     given-names: "S. Abid"
     orcid: "https://orcid.org/0000-0002-3921-9021"
-version: "1.0"
+version: "1.0.1"
 license: GPL-3.0-only
 repository-code: "https://github.com/HussainiLab/STLAR"
 abstract: >-

@@ -43,7 +43,7 @@ def test_one_version_number():
     import stlar
     from hfoGUI.core.version import version
     pyproject = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
-    assert version == stlar.version == M.version == pyproject['project']['version'] == '1.0'
+    assert version == stlar.version == M.version == pyproject['project']['version'] == '1.0.1'
     assert f'version: "{version}"' in (ROOT / 'CITATION.cff').read_text(encoding='utf-8')
 
 
@@ -551,7 +551,14 @@ def test_click_on_a_band_shows_its_map(app, spatial, tmp_path, monkeypatch):
     app.processEvents()
 
     def click(band, x=60):
-        y = next(y for y in range(0, panel.height(), 2) if panel.anchorAt(QtCore.QPoint(x, y)) == band)
+        bar = panel.verticalScrollBar()                    # without system fonts the rows are taller than the panel
+        for top in range(0, bar.maximum() + 1, 50):
+            bar.setValue(top)
+            y = next((y for y in range(0, panel.viewport().height(), 2)
+                      if panel.anchorAt(QtCore.QPoint(x, y)) == band), None)
+            if y is not None:
+                break
+        assert y is not None, band + ' is not in the power panel'
         QtTest.QTest.mouseClick(panel.viewport(), QtCore.Qt.LeftButton, pos=QtCore.QPoint(x, y))
 
     def drawn():

@@ -2,13 +2,11 @@ import os
 # Force pyqtgraph to use PyQt5 backend to avoid PySide6-specific connect warnings
 os.environ.setdefault('PYQTGRAPH_QT_LIB', 'PyQt5')
 import pyqtgraph as pg
-from pyqtgraph.exporters import ImageExporter
 import numpy as np
 from pyqtgraph.Qt import QtCore, QtWidgets
 import sys
 import functools
 import re
-from core.animal_tracking import grab_position_data
 from core.GUI_Utils import background, Communicate, CustomViewBox, center, raise_w, confirm_long_window, \
     LONG_WINDOW_MS, ms_text
 from core.GraphSettings import GraphSettingsWindows
@@ -54,8 +52,6 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
 
         self.plot_thread = QtCore.QThread()
 
-        self.pos_plot_window = None
-        self.pos_plot_widget = None
         
         # For saving last session settings
         self._settings_modified = False
@@ -85,16 +81,12 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
         self.TF_btn = QtWidgets.QPushButton("Time-Freq Plots", self)
         self.TF_btn.setToolTip("Click to open a window showing the Time-Frequency plots (Stockwell)")
 
-        #self.plot_pos_btn = QtWidgets.QPushButton("Position", self)
-        #self.plot_pos_btn.setToolTip("Plot position from a .pos file")
-
         self.spatial_map_btn = QtWidgets.QPushButton("Spatial Map", self)
         self.spatial_map_btn.setToolTip("Open the Spatial Map GUI for analyzing neural activity in space")
         
         btn_layout = QtWidgets.QHBoxLayout()
 
         
-        #button_order = [self.graph_settings_btn, self.score_btn, self.TF_btn, self.plot_pos_btn, self.spatial_map_btn, quit_btn]
         button_order = [self.graph_settings_btn, self.score_btn, self.TF_btn, self.spatial_map_btn, quit_btn]
 
         for button in button_order:
@@ -757,317 +749,6 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
         self.current_time_object.setText(ms_text(start))
         self._mark_event(start, None)
 
-    def plot_pos_trajectory(self, event_points=None):
-        """Plot only the trajectory from an Axona .pos file in a simple 2D view.
-        Optionally overlay detected event points as red dots.
-        Args:
-            event_points: Optional, Nx2 array-like of (x, y) event positions to overlay.
-        """
-        if isinstance(event_points, bool):
-            event_points = None
-
-        # None = pixels_per_metre from the .pos header
-        gs = getattr(self, 'graph_settings_window', None)
-        ppm_value = gs.spatial_ppm() if gs is not None else None
-
-        # Try to infer the .pos path from the current .set, otherwise ask the user
-        inferred_path = None
-        if getattr(self, 'current_set_filename', ''):
-            base = os.path.splitext(self.current_set_filename)[0]
-            candidate = f"{base}.pos"
-            if os.path.exists(candidate):
-                inferred_path = candidate
-
-        if inferred_path is None:
-            start_dir = os.path.dirname(self.current_set_filename) if getattr(self, 'current_set_filename', '') else ''
-            pos_path, _ = QtWidgets.QFileDialog.getOpenFileName(
-                self,
-                "Select .pos file",
-                start_dir,
-                "Axona pos (*.pos)"
-            )
-            if not pos_path:
-                return
-        else:
-            pos_path = inferred_path
-
-        try:
-            pos_x, pos_y, pos_t, _ = grab_position_data(pos_path, ppm_value)
-        except Exception as exc:  # pylint: disable=broad-except
-            QtWidgets.QMessageBox.critical(
-                self,
-                "Position Plot Error",
-                f"Failed to load trajectory from:\n{pos_path}\n\n{exc}"
-            )
-            return
-
-        x = np.asarray(pos_x).flatten()
-        y = np.asarray(pos_y).flatten()
-        t_pos = np.asarray(pos_t).flatten()
-
-        # If event_points are given in time indices, map to x/y
-        event_x = event_y = None
-
-        # If no events provided, try to fetch from ScoreWindow (Automated Detection)
-        if event_points is None and hasattr(self, 'score_window'):
-            eoi_list = []
-            if self.score_window.EOI.topLevelItemCount() > 0:
-                # Find start time column
-                start_col = -1
-                for key, val in self.score_window.EOI_headers.items():
-                    if 'Start Time' in key:
-                        start_col = val
-                        break
-                
-                if start_col != -1:
-                    for i in range(self.score_window.EOI.topLevelItemCount()):
-                        item = self.score_window.EOI.topLevelItem(i)
-                        try:
-                            # Time is in ms, convert to seconds
-                            t_ms = float(item.text(start_col))
-                            eoi_list.append(t_ms / 1000.0)
-                        except ValueError:
-                            continue
-            
-            if eoi_list and t_pos.size > 0:
-                # Map event times to closest position indices
-                indices = np.searchsorted(t_pos, eoi_list)
-                indices = np.clip(indices, 0, len(t_pos) - 1)
-                event_points = np.column_stack((x[indices], y[indices]))
-
-        if event_points is not None:
-            event_points = np.asarray(event_points)
-            if event_points.ndim == 2 and event_points.shape[1] == 2:
-                event_x, event_y = event_points[:, 0], event_points[:, 1]
-
-        if x.size == 0 or y.size == 0:
-            QtWidgets.QMessageBox.information(
-                self,
-                "Position Plot",
-                "No position samples were found in the selected .pos file."
-            )
-            return
-
-        # Filter NaNs
-        valid_mask = np.isfinite(x) & np.isfinite(y)
-        x_clean = x[valid_mask]
-        y_clean = y[valid_mask]
-
-        arena_shape = "box" # Default
-        aspect_ratio = 0.0
-        r_99 = 0.0
-
-        if x_clean.size > 100:
-            # Calculate bounds
-            x_min_val, x_max_val = np.min(x_clean), np.max(x_clean)
-            y_min_val, y_max_val = np.min(y_clean), np.max(y_clean)
-            
-            width = x_max_val - x_min_val
-            height = y_max_val - y_min_val
-
-            if width > 0 and height > 0:
-                # Normalize coordinates to [-1, 1]
-                norm_x = 2 * (x_clean - x_min_val) / width - 1
-                norm_y = 2 * (y_clean - y_min_val) / height - 1
-
-                # Calculate radius from center
-                r = np.sqrt(norm_x**2 + norm_y**2)
-                r_99 = np.percentile(r, 99)
-                aspect_ratio = width / height
-
-                # r_99 > 1.15 implies corners are visited (Square/Rect)
-                # r_99 <= 1.15 implies circular/elliptical boundary
-                if r_99 <= 1.15:
-                    arena_shape = "circle"
-                else:
-                    arena_shape = "box"
-
-        title_ppm = f".pos Trajectory  (PPM: {'.pos header' if ppm_value is None else ppm_value}, Arena: {arena_shape}, AR: {aspect_ratio:.2f}, R99: {r_99:.2f})"
-        if self.pos_plot_window is None:
-            self.pos_plot_window = QtWidgets.QDialog(self)
-            self.pos_plot_window.setWindowTitle(title_ppm)
-            layout = QtWidgets.QVBoxLayout(self.pos_plot_window)
-            self.pos_plot_widget = pg.PlotWidget()
-            layout.addWidget(self.pos_plot_widget)
-            btn_row = QtWidgets.QHBoxLayout()
-            self.save_bins_btn = QtWidgets.QPushButton("Save Binned Events")
-            self.save_pos_img_btn = QtWidgets.QPushButton("Save Trajectory Image (JPG)")
-            btn_row.addWidget(self.save_bins_btn)
-            btn_row.addWidget(self.save_pos_img_btn)
-            layout.addLayout(btn_row)
-        else:
-            self.pos_plot_window.setWindowTitle(title_ppm)
-
-
-        self.pos_plot_widget.clear()
-        # Plot trajectory in gray
-        self.pos_plot_widget.plot(x, y, pen=pg.mkPen(color=(150, 150, 150), width=1))
-        # Overlay detected event points as red dots
-        if event_x is not None and event_y is not None:
-            self.pos_plot_widget.plot(event_x, event_y, pen=None, symbol='o', symbolBrush=(255,0,0), symbolSize=10, name='Detected Events')
-        self.pos_plot_widget.showGrid(x=True, y=True, alpha=0.3)
-        self.pos_plot_widget.setLabel('bottom', 'X (cm)')
-        self.pos_plot_widget.setLabel('left', 'Y (cm)')
-        self.pos_plot_widget.setAspectLocked(True)
-        self.pos_plot_widget.enableAutoRange()
-
-        H_events = None
-        H_traj = None
-
-        if arena_shape == "circle":
-            # Polar binning for circle: 2 rings (equal area) x 8 sectors = 16 bins
-            r = np.sqrt(x**2 + y**2)
-            theta = np.arctan2(y, x) # -pi to pi
-            
-            max_r = np.nanmax(r) if r.size > 0 else 1.0
-            
-            # Equal area rings: r_i = R * sqrt(i/N)
-            n_rings = 2
-            r_edges = max_r * np.sqrt(np.linspace(0, 1, n_rings + 1))
-            
-            n_sectors = 8
-            theta_edges = np.linspace(-np.pi, np.pi, n_sectors + 1)
-            
-            # Histogram r vs theta
-            H_traj, _, _ = np.histogram2d(r, theta, bins=[r_edges, theta_edges])
-            
-            if event_x is not None and event_y is not None:
-                r_ev = np.sqrt(event_x**2 + event_y**2)
-                theta_ev = np.arctan2(event_y, event_x)
-                H_events, _, _ = np.histogram2d(r_ev, theta_ev, bins=[r_edges, theta_edges])
-
-            # Draw circles (rings)
-            for rad in r_edges[1:]:
-                circle = QtWidgets.QGraphicsEllipseItem(-rad, -rad, rad*2, rad*2)
-                circle.setPen(pg.mkPen(color=(0, 0, 255, 100), width=1, style=QtCore.Qt.DashLine))
-                self.pos_plot_widget.addItem(circle)
-            
-            # Draw lines (sectors)
-            for ang in theta_edges:
-                x2, y2 = max_r * np.cos(ang), max_r * np.sin(ang)
-                self.pos_plot_widget.plot([0, x2], [0, y2], pen=pg.mkPen(color=(0, 0, 255, 100), width=1, style=QtCore.Qt.DashLine))
-
-            # Annotate
-            for i in range(n_rings):
-                for j in range(n_sectors):
-                    r_inner, r_outer = r_edges[i], r_edges[i+1]
-                    th_inner, th_outer = theta_edges[j], theta_edges[j+1]
-                    
-                    # Centroid for text
-                    r_c = (r_inner + r_outer) / 2
-                    th_c = (th_inner + th_outer) / 2
-                    xc = r_c * np.cos(th_c)
-                    yc = r_c * np.sin(th_c)
-                    
-                    text_str = ""
-                    if H_events is not None:
-                        count_ev = int(H_events[i, j])
-                        if count_ev > 0: text_str = str(count_ev)
-                    else:
-                        count_traj = int(H_traj[i, j])
-                        if count_traj > 0: text_str = str(count_traj)
-                    
-                    if text_str:
-                        text = pg.TextItem(text=text_str, color=(200, 0, 0), anchor=(0.5, 0.5))
-                        self.pos_plot_widget.addItem(text)
-                        text.setPos(xc, yc)
-
-        else:
-            # Box/Unknown: 4x4 Rectangular grid
-            n_bins = 4
-            x_min, x_max = np.nanmin(x), np.nanmax(x)
-            y_min, y_max = np.nanmin(y), np.nanmax(y)
-            x_edges = np.linspace(x_min, x_max, n_bins + 1)
-            y_edges = np.linspace(y_min, y_max, n_bins + 1)
-            
-            for xe in x_edges:
-                self.pos_plot_widget.addLine(x=xe, pen=pg.mkPen(color=(0, 0, 255, 100), width=1, style=QtCore.Qt.DashLine))
-            for ye in y_edges:
-                self.pos_plot_widget.addLine(y=ye, pen=pg.mkPen(color=(0, 0, 255, 100), width=1, style=QtCore.Qt.DashLine))
-
-            H_traj, _, _ = np.histogram2d(x, y, bins=[x_edges, y_edges])
-            if event_x is not None and event_y is not None:
-                H_events, _, _ = np.histogram2d(event_x, event_y, bins=[x_edges, y_edges])
-
-            for i in range(n_bins):
-                for j in range(n_bins):
-                    xc = (x_edges[i] + x_edges[i+1]) / 2
-                    yc = (y_edges[j] + y_edges[j+1]) / 2
-                
-                    text_str = ""
-                    if H_events is not None:
-                        count_ev = int(H_events[i, j])
-                        if count_ev > 0:
-                            text_str = str(count_ev)
-                    else:
-                        # Fallback to trajectory samples if no events
-                        count_traj = int(H_traj[i, j])
-                        if count_traj > 0:
-                            text_str = str(count_traj)
-
-                    if text_str:
-                        text = pg.TextItem(text=text_str, color=(200, 0, 0), anchor=(0.5, 0.5))
-                        self.pos_plot_widget.addItem(text)
-                        text.setPos(xc, yc)
-
-        # Connect save buttons safely by disconnecting previous specific handlers
-        try:
-            if hasattr(self, '_save_bins_handler') and self._save_bins_handler is not None:
-                self.save_bins_btn.clicked.disconnect(self._save_bins_handler)
-        except Exception:
-            pass
-        try:
-            if hasattr(self, '_save_pos_img_handler') and self._save_pos_img_handler is not None:
-                self.save_pos_img_btn.clicked.disconnect(self._save_pos_img_handler)
-        except Exception:
-            pass
-
-        def _save_bins():
-            if H_events is None:
-                QtWidgets.QMessageBox.warning(self, "Save Error", "No events detected to save.")
-                return
-            
-            start_dir = os.path.dirname(self.current_set_filename) if hasattr(self, 'current_set_filename') and self.current_set_filename else ""
-            base = os.path.splitext(os.path.basename(self.current_set_filename))[0] if getattr(self, 'current_set_filename', None) else "binned_events"
-            default_name = f"{base}_binned_events.csv"
-            path, _ = QtWidgets.QFileDialog.getSaveFileName(self.pos_plot_window, "Save Binned Events", 
-                                                          os.path.join(start_dir, default_name), 
-                                                          "CSV (*.csv)")
-            if path:
-                if arena_shape == "circle":
-                    # Rows: Rings (Inner->Outer), Cols: Sectors (-pi -> pi)
-                    matrix = H_events
-                else:
-                    # Rows: Y (Top->Bottom), Cols: X (Left->Right)
-                    matrix = np.flipud(H_events.T)
-                
-                np.savetxt(path, matrix, delimiter=",", fmt='%d')
-
-        def _save_pos_image():
-            start_dir = os.path.dirname(self.current_set_filename) if hasattr(self, 'current_set_filename') and self.current_set_filename else ""
-            base = os.path.splitext(os.path.basename(self.current_set_filename))[0] if getattr(self, 'current_set_filename', None) else "trajectory"
-            default_name = f"{base}_trajectory.jpg"
-            path, _ = QtWidgets.QFileDialog.getSaveFileName(
-                self.pos_plot_window,
-                "Save Trajectory Image",
-                os.path.join(start_dir, default_name),
-                "JPEG Image (*.jpg);;PNG Image (*.png)"
-            )
-            if path:
-                exporter = ImageExporter(self.pos_plot_widget.plotItem)
-                exporter.parameters()['antialias'] = True
-                exporter.export(path)
-
-        # Store handler references to enable clean disconnect next time
-        self._save_bins_handler = _save_bins
-        self._save_pos_img_handler = _save_pos_image
-        self.save_bins_btn.clicked.connect(self._save_bins_handler)
-        self.save_pos_img_btn.clicked.connect(self._save_pos_img_handler)
-
-        self.pos_plot_window.show()
-        self.pos_plot_window.raise_()
-        self.pos_plot_window.activateWindow()
-
     def _load_last_set_file(self):
         """Load the last used set file/folder from settings"""
         import json
@@ -1511,7 +1192,6 @@ def run():
 
     main_w.score_btn.clicked.connect(lambda: raise_w(score_w, main_w))
     main_w.graph_settings_btn.clicked.connect(lambda: raise_w(setting_w, main_w))
-    #main_w.plot_pos_btn.clicked.connect(main_w.plot_pos_trajectory)
     main_w.spatial_map_btn.clicked.connect(main_w.open_spatial_mapper)
     main_w.main_window_fields[i_set_btn, j_set_btn].clicked.connect(lambda: raise_w(chooseSet, main_w, source='Set'))
     # Use clicked(bool) so we can block enabling before toggle takes effect repeatedly

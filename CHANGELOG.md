@@ -2,6 +2,16 @@
 
 What changed in STLAR, newest first. If you have results from an earlier version, check the entry **Results to redo** under 1.0 and the entries about wrong speeds, scales or defaults below it.
 
+## 1.0.1 (December 2026)
+
+Detected events and spatial maps are the same as in 1.0.
+
+- **`batch-ssm` and the Spatial GUI stopped with an error if a folder or file name contained a dot** before the extension (`data_v1.0/`, `2018.07.02.egf`).
+- **Results to redo:** averages over the rows of `<recording>_SSM.xlsx` (or `.csv`). Axona ends most `.egf` files with 1 s of zeros, and if that second was a chunk of its own, its row showed almost no power, so the average was too low (3-5% with 30-s chunks and 10-20 min of recording). Its power cells are now empty. The same holds for a last chunk with less than 1 s of signal. Maps and bin values were right.
+- Settings files record the STLAR version (`stlar_version`).
+- Removed an unused trajectory plot from the HFO GUI's code. It had no button, and its ring borders differed from the Spatial GUI's.
+- The `--arena-size-cm` help gave a wrong example.
+
 ## 1.0 (December 2026)
 
 Version numbering restarts here: the package was 1.0.8 before, and the program window showed 2.0.
