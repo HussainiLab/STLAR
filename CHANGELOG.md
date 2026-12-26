@@ -6,7 +6,7 @@ What changed in STLAR, newest first. If you have results from an earlier version
 
 Results on Axona recordings are the same as in 1.0.1.
 
-- **New: import recordings of other systems.** `Import Other Format` in the main window and `python -m stlar import` write Intan, Neuropixels (SpikeGLX), Open Ephys and NWB recordings as Axona sessions, with the position from a three-column text file (timestamp, x, y) or from the NWB file. See the [Import Guide](docs/IMPORT_GUIDE.md). It replaces the Intan converter by Oliver Shetler and Andrew Aoun that was removed in 1.0, with newly written code.
+- **New: import recordings of other systems.** `Import Other Format` in the main window and `python -m stlar import` write Intan, Neuropixels (SpikeGLX), Open Ephys and NWB recordings as Axona sessions, with the position from a three-column text file (timestamp, x, y) or from the NWB file. See the [Import Guide](docs/IMPORT_GUIDE.md). 
 - The main window, the detection commands, `batch-ssm` and the Spatial GUI warn when an imported recording holds nothing in the upper frequency bands.
 
 ## 1.0.1 (December 2026)
