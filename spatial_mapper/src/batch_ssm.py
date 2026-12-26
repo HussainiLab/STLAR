@@ -21,6 +21,7 @@ import matplotlib
 from core.processors.spectral_functions import (
     export_binned_analysis_to_csv,
     finite_band_percentages,
+    import_warning,
     visualize_binned_analysis,
     export_binned_analysis_jpgs,
     BATCH_CMAP_POWER,
@@ -1027,6 +1028,10 @@ def process_single_file(electrophys_file, pos_file, output_dir, ppm, chunk_size,
     else:
         freq_maps, plot_data, pos_t, scaling_factor_crossband, chunk_pows_data, tracking_data, binned_data, arena_shape = result
     
+    warning = import_warning(electrophys_file, chunk_pows_data)
+    if warning:
+        print(f"  Warning: {base_name}: {warning}", file=sys.stderr)
+
     arena_geometry_md = getattr(worker, 'arena_geometry', None)
     if arena_geometry_md:
         geometry_csv = os.path.join(output_dir, f"{base_name}_arena_geometry.csv")

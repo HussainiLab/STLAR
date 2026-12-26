@@ -8,6 +8,7 @@ STLAR helps you explore local field potential (LFP) recordings from freely movin
 - **Map brain rhythms in space**, to see where in the arena each frequency band is strong
 - **Compare rest and movement**, using the animal's tracked speed
 - **Train a deep-learning model** on your own scored events (optional)
+- **Import recordings** made with Intan, Neuropixels (SpikeGLX), Open Ephys or stored as NWB
 
 You can do all of this by clicking through a graphical program. If you have many recordings, you can also run them in one go from the command line. No programming is needed for either.
 
@@ -19,6 +20,7 @@ You can do all of this by clicking through a graphical program. If you have many
 - [Installation](#installation)
 - [Your first recording](#gui-workflow)
 - [Mapping rhythms in space](#spatial-gui)
+- [Recordings from other systems](#other-systems)
 - [Working with many recordings](#cli-reference)
 - [Deep learning (optional)](#complete-deep-learning-training-workflow)
 - [Before you trust the results](#before-you-trust-the-results)
@@ -40,6 +42,8 @@ You can do all of this by clicking through a graphical program. If you have many
 | `session.eeg` | LFP at 250 Hz | Slower rhythms only (up to 125 Hz) |
 | `session.set` | Recording settings | Everything (converts the signal to microvolts) |
 | `session.pos` | Animal tracking | Speed, rest/movement and spatial maps |
+
+Recorded with Intan, Neuropixels or Open Ephys, or have NWB files? STLAR [converts them](#other-systems).
 
 <a id="installation"></a>
 ## Installation
@@ -81,6 +85,8 @@ The STLAR window opens. That's it!
 > **Next time**, you only need three things: open Anaconda Prompt, go to the STLAR folder with `cd`, and run `conda activate stlar` followed by `python -m stlar gui`.
 
 If you plan to use [deep learning](#complete-deep-learning-training-workflow), also run `pip install -r requirements-dl.txt`. Everything else works without it.
+
+To import Neuropixels, Open Ephys or NWB recordings, also run `pip install -r requirements-import.txt`. Axona files and Intan `.rhd` files don't need it.
 
 <a id="gui-workflow"></a>
 ## Your first recording
@@ -132,6 +138,25 @@ python -m stlar spatial-gui
 If you change a setting, click **Re-Render** to update the maps.
 
 To include only certain running speeds, use **Speed filter**: `0,5` keeps rest (below 5 cm/s) and `5,100` keeps movement.
+
+<a id="other-systems"></a>
+## Recordings from other systems
+
+STLAR can import **Intan**, **Neuropixels (SpikeGLX)**, **Open Ephys** and **NWB** recordings. It writes them as Axona files in a new folder, and leaves the originals as they are.
+
+1. Click **Import Other Format** in the main window and choose the recording.
+2. Select the channels you need.
+3. If you tracked the animal, add a text file with three columns: time in seconds from the start of the recording, x and y in centimetres.
+
+```
+timestamp,x,y
+0.00,12.4,30.1
+0.04,12.6,30.3
+```
+
+4. Click **Import**, then **Open in STLAR**.
+
+The [Import Guide](docs/IMPORT_GUIDE.md) covers other units, two animals recorded together, interrupted recordings and importing many recordings at once.
 
 <a id="cli-reference"></a>
 ## Working with many recordings
@@ -242,6 +267,7 @@ Automatic detection is a starting point, not a final answer. A few checks save a
 | Errors about DLLs or `_ctypes` on Windows | Start fresh: run `conda env remove -n stlar`, then repeat step 4 of the installation |
 | No ripples can be detected | Check that the session has an `.egf` file. An `.eeg` file only reaches 125 Hz |
 | No speed, or no spatial map | Check that the `.pos` file is in the same folder and has the same name |
+| "This recording needs the package ..." | Run `pip install -r requirements-import.txt` |
 | "PyTorch Not Installed" | Run `pip install -r requirements-dl.txt` |
 | Linux: the Spatial Map does not open (`xcb` plugin error) | Run `pip uninstall opencv-python`, then `pip install opencv-python-headless==4.12.0.88` |
 
@@ -252,6 +278,7 @@ Still stuck? [Open an issue](https://github.com/HussainiLab/STLAR/issues) and te
 
 | If you want to... | Read |
 |---|---|
+| Import recordings from other systems | [Import Guide](docs/IMPORT_GUIDE.md) |
 | Choose detector settings | [Detection Tuning](docs/DETECTION_TUNING.md) |
 | Combine detectors | [Consensus Quickstart](docs/CONSENSUS_QUICKSTART.md) and [Consensus Detection](docs/CONSENSUS_DETECTION.md) |
 | Understand the MNI detector | [MNI Detector](docs/MNI_DETECTOR.md) |
@@ -286,6 +313,8 @@ https://github.com/HussainiLab/STLAR
 The methods are described in our preprint, [bioRxiv 2024.03.14.584529](https://www.biorxiv.org/content/10.1101/2024.03.14.584529v1).
 
 STLAR brings together two earlier tools from the Hussaini Lab, [hfoGUI](https://github.com/HussainiLab/hfoGUI) and [Spatial_Spectral_Mapper](https://github.com/HussainiLab/Spatial_Spectral_Mapper).
+
+We thank Oliver Shetler and Andrew Aoun, who wrote the lab's earlier Intan converter.
 
 ## License
 

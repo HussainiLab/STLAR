@@ -38,20 +38,22 @@ def answer(monkeypatch, *replies):
 YES, NO = QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.No
 
 
-# ------------------------------------------------------------------ version, Intan
+# ------------------------------------------------------------------ version, importing
 def test_one_version_number():
     import stlar
     from hfoGUI.core.version import version
     pyproject = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
-    assert version == stlar.version == M.version == pyproject['project']['version'] == '1.0.1'
+    assert version == stlar.version == M.version == pyproject['project']['version'] == '1.1.0'
     assert f'version: "{version}"' in (ROOT / 'CITATION.cff').read_text(encoding='utf-8')
 
 
-def test_no_intan_left(gui):
+def test_old_intan_converter_is_gone(gui):
+    """Replaced by hfoGUI/core/importer.py (Import Other Format)."""
     assert not any('Intan' in b.text() for b in gui.mw.findChildren(QtWidgets.QPushButton))
-    for folder in ('hfoGUI', 'stlar', 'spatial_mapper'):
-        for path in (ROOT / folder).rglob('*.py'):
-            assert 'intan' not in path.name.lower() and 'intan' not in path.read_text(encoding='utf-8').lower(), path
+    assert not list((ROOT / 'hfoGUI').rglob('*ntan*.py'))
+    gui.mw.import_other_btn.click()
+    assert gui.mw.import_window.isVisible()
+    gui.mw.import_window.back_btn.click()
 
 
 # ------------------------------------------------------------------ main window: scrolling, labels, import
@@ -663,3 +665,51 @@ def test_batch_message_does_not_enable_the_buttons_while_running(app, spatial):
     spatial.batchProcessingError('x')
     assert spatial.render_button.isEnabled()
     spatial.error_dialog.close()
+
+
+# ------------------------------------------------------------------ imported recordings without the upper bands
+def imported_from_slow_source(tmp_path, limit):
+    base = write_recording(tmp_path, f'L{limit}', seconds=60)
+    Path(base + '_import.json').write_text('{"max_frequency_hz": %d}' % limit)
+    return base
+
+
+@pytest.mark.parametrize('limit, bands', [(250, 'Fast Ripple'), (200, 'Ripple, Fast Ripple'), (500, None)])
+def test_spatial_programs_warn_about_bands_the_source_did_not_hold(app, spatial, tmp_path, limit, bands):
+    base = imported_from_slow_source(tmp_path, limit)
+    spatial.ppm, spatial.chunk_size = 485., 30
+    render(app, spatial, base)
+    run = subprocess.run([sys.executable, '-m', 'stlar', 'batch-ssm', base + '.egf', '--ppm', '485', '-o', str(tmp_path / 'o')],
+                         capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=str(ROOT), timeout=300)
+    assert run.returncode == 0, run.stderr[-1500:]
+    spatial.updatePowerDisplay(0)
+    chunk = spatial.power_Label.toPlainText()
+    spatial.updatePowerDisplayFull()
+    for text in (chunk, spatial.power_Label.toPlainText(), run.stderr):
+        if bands is None:
+            assert 'without content above' not in text
+        else:
+            assert f'without content above {limit} Hz' in text and f'Do not use the power shown for: {bands}.' in text
+
+
+def test_warning_goes_away_with_the_next_recording(app, spatial, tmp_path):
+    spatial.ppm, spatial.chunk_size = 485., 30
+    render(app, spatial, imported_from_slow_source(tmp_path, 250))
+    render(app, spatial, write_recording(tmp_path, 'axona', seconds=60))
+    assert 'without content above' not in spatial.power_Label.toPlainText()
+
+
+def test_folder_mode_names_the_recordings_with_missing_bands(app, spatial, tmp_path, monkeypatch):
+    imported_from_slow_source(tmp_path, 250)
+    write_recording(tmp_path, 'axona', seconds=60)
+    done, shown = {}, []
+    (tmp_path / 'o').mkdir()                         # as choose_output_folder does
+    job = SP.BatchWorkerThread(str(tmp_path), 485., 30, 'hann', 0, 100, output_dir=str(tmp_path / 'o'))
+    job.finished_signal.connect(done.update)
+    job.run()
+    assert done['failed'] == [] and len(done['successful']) == 2
+    assert len(done['warnings']) == 1
+    monkeypatch.setattr(SP.QMessageBox, 'exec_', lambda box: shown.append(box.text()))
+    spatial.active_folder = str(tmp_path)
+    spatial.batchProcessingFinished(done)
+    assert 'L250.egf: Imported from a recording without content above 250 Hz' in shown[0]

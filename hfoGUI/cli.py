@@ -15,6 +15,7 @@ from .core.Detector import (ste_detect_events, ste_default_max_freq, mni_detect_
                             dl_peak_validate, dl_classify_segments, check_mni_parameters)
 from .core.Tint_Matlab import ReadEEG, bits2uV, TintException
 from .core.version import version
+from .core.importer import import_info
 from .core.detection_defaults import HILBERT, MERGE_GAP_MS, merge_events, region_presets, DL as DL_DEF, \
     PEAK_VALIDATION, STE as STE_DEF, MNI as MNI_DEF, RMS_PERCENTILE as RMS_PCT_DEF
 from .batch_status import (BatchReport, BatchExit, MissingDependencyError, InputError, UsageError, EXIT_OK, EXIT_PARTIAL,
@@ -142,9 +143,19 @@ def _find_set_in_dir(data_path: Path, set_dir: Path, root: Optional[Path] = None
     return flat if flat.exists() else None
 
 
+def _warn_import_limit(data_path, args):
+    """An imported recording may hold less than its .egf rate suggests (e.g. an NWB file with 625 Hz LFP)."""
+    limit = (import_info(data_path) or {}).get('max_frequency_hz')
+    wanted = getattr(args, 'max_freq', None)
+    if limit is not None and limit < 500 and (wanted is None or wanted > limit):
+        print('  Warning: {} was imported from a recording without content above {:g} Hz; events above that are not '
+              'real. Set --max-freq {:g} or lower.'.format(data_path.name, limit, limit), file=sys.stderr)
+
+
 def _load_and_scale_data(data_path: Path, set_path: Optional[Path], args: argparse.Namespace):
     """Helper to load EEG data and convert to uV if possible."""
     raw_data, Fs = ReadEEG(str(data_path))
+    _warn_import_limit(data_path, args)
 
     if set_path and set_path.exists() and not args.skip_bits2uv:
         try:
@@ -744,6 +755,35 @@ def build_parser(prog=None) -> argparse.ArgumentParser:
     """Parser of the hfoGUI commands; `prog` is the name shown in usage lines ('stlar' / 'python -m stlar')."""
     parser = argparse.ArgumentParser(prog=prog, description='STLAR command-line utilities')
     sub = parser.add_subparsers(dest='command')
+
+    # --- Import ---
+    imp = sub.add_parser('import', help='Import Intan, SpikeGLX (Neuropixels), Open Ephys or NWB recordings',
+                         description='Writes recordings of other systems as Axona sessions (.egf, .eeg, .set and, with '
+                         'positions, .pos). The recordings are only read. See docs/IMPORT_GUIDE.md.')
+    imp.add_argument('inputs', nargs='+', help='Recording(s): a file, or the folder of a recording (a folder of Intan .rhd '
+                     'files is one session)')
+    imp.add_argument('-o', '--output', help='Folder for the imported sessions (required, except with --list)')
+    imp.add_argument('--list', action='store_true', help='Only show what is in the recording: streams, channels, length')
+    imp.add_argument('--name', help='Session name (one input only; default: name of the file or folder)')
+    imp.add_argument('--stream', help='Which stream / series to import (see --list; default: the LFP)')
+    imp.add_argument('--channels', help='Channels: names, numbers from 0, ranges or a port / shank, e.g. A-000,A-004 or '
+                     '0-7 or "Port A" (default: all)')
+    imp.add_argument('--split-ports', action='store_true', help='One session per port / shank (two animals recorded together)')
+    imp.add_argument('--start', type=float, default=0.0, metavar='S', help='Import from this second (default: 0)')
+    imp.add_argument('--stop', type=float, metavar='S', help='Import up to this second (default: the end)')
+    imp.add_argument('--notch', type=float, choices=[50, 60], help='Remove mains hum (default: no; the spatial mapper '
+                     'and the graphs filter it themselves)')
+    imp.add_argument('--position', help='Text file with three columns: timestamp (s), x, y (cm). Default: '
+                     '<recording>_position.csv or .txt next to the recording, or the position in an NWB file')
+    imp.add_argument('--position-unit', choices=['cm', 'm', 'mm', 'px'], help='Unit of x and y (default: from the header, '
+                     'else cm)')
+    imp.add_argument('--position-time', choices=['s', 'ms'], help='Unit of the timestamps (default: from the header, else s)')
+    imp.add_argument('--ppm', type=float, help='Pixels per metre, for positions in px')
+    y_axis = imp.add_mutually_exclusive_group()
+    y_axis.add_argument('--y-down', dest='y_down', action='store_true', default=None,
+                        help='y increases downwards, as in camera images (default for px)')
+    y_axis.add_argument('--y-up', dest='y_down', action='store_false', help='y increases upwards (default for cm, m, mm)')
+    imp.add_argument('-v', '--verbose', action='store_true', help='Show progress and full errors')
 
     # --- Hilbert Parser ---
     hilbert = sub.add_parser('hilbert-batch', help='Run Hilbert-based automatic detection headlessly')
@@ -2478,6 +2518,59 @@ def run_filter_scores(args: argparse.Namespace):
 __all__ = ['build_parser', 'run_hilbert_batch', 'run_ste_batch', 'run_mni_batch', 'run_consensus_batch', 'run_dl_batch', 'run_prepare_dl', 'run_train_dl', 'run_export_dl', 'run_metrics_batch', 'run_filter_scores']
 
 
+def run_import(args: argparse.Namespace):
+    """Import recordings of other systems (hfoGUI/core/importer.py)."""
+    from .core import importer as im
+    if args.list:
+        for path in args.inputs:
+            rec = im.open_recording(path, args.stream)
+            print(f'{path}\n  {im.SYSTEM_NAMES[rec.system]}, {rec.fs:g} Hz, {rec.duration_s / 60:.1f} min' +
+                  (f' in {len(rec.parts)} separate parts' if len(rec.parts) > 1 else ''))
+            for name in im.streams(path):
+                print(f"  stream: {name}{'  <- imported by default' if name == rec.stream else ''}")
+            for group in dict.fromkeys(rec.groups):
+                members = [c for c, g in zip(rec.channels, rec.groups) if g == group]
+                print(f"  {group}: {len(members)} channels, {members[0]} ... {members[-1]}")
+            for note in rec.notes:
+                print('  note:', note)
+            if rec.position is not None:
+                print('  position:', rec.position.source)
+        return EXIT_OK
+    if not args.output:
+        raise UsageError('import needs -o <folder> for the imported sessions (or --list to look first)')
+    if len(args.inputs) > 1 and (args.name or args.position):
+        raise UsageError('--name and --position are for one recording. For several, put <recording>_position.csv next to '
+                         'each recording')
+    report = BatchReport('import', unit='recording')
+    for path in args.inputs:
+        try:
+            print(f'Importing {path}')
+            rec = im.open_recording(path, args.stream)
+            source = args.position or im.position_beside(path)
+            position = im.read_position(source, args.position_unit, args.ppm, args.y_down, args.position_time) if source else None
+
+            shown = [-1]
+
+            def progress(done, text):
+                if args.verbose and int(done * 20) != shown[0]:
+                    shown[0] = int(done * 20)
+                    print(f'  {100 * done:3.0f}% {text}')
+            for session in im.convert(rec, args.output, args.name, args.channels, position, args.start, args.stop,
+                                      args.split_ports, args.notch, progress):
+                print(f"  {session['set']}: {len(session['channels'])} channel(s), {session['duration_s'] / 60:.1f} min")
+                for note in session['notes']:
+                    print('    note:', note)
+            report.ok(path)
+        except im.MissingPackage as exc:
+            raise MissingDependencyError(str(exc)) from exc
+        except (im.ImportFailed, FileExistsError, OSError) as exc:
+            if len(args.inputs) == 1:
+                raise InputError(str(exc)) from exc
+            print(f'  error: {exc}', file=sys.stderr)
+            report.fail(path, str(exc))
+    return EXIT_OK if len(args.inputs) == 1 else report.finish(args.output)
+
+
 def main(args=None):
     """Main CLI entry point. Can accept pre-parsed args or parse from sys.argv.
 
@@ -2506,6 +2599,8 @@ def main(args=None):
         return run_export_dl(args) or EXIT_OK
     elif args.command == 'metrics-batch':
         return run_metrics_batch(args) or EXIT_OK
+    elif args.command == 'import':
+        return run_import(args)
     elif args.command == 'filter-scores':
         run_filter_scores(args)
         return EXIT_OK

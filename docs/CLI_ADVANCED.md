@@ -7,6 +7,7 @@ This document contains advanced command usage, parameter details, and common wor
 ## Command Groups
 
 - Detection: `hilbert-batch`, `ste-batch`, `mni-batch`, `consensus-batch`, `dl-batch`
+- Recordings of other systems: `import` (see the [Import Guide](IMPORT_GUIDE.md))
 - Analysis: `metrics-batch`, `filter-scores`, `batch-ssm`
 - Deep Learning pipeline: `prepare-dl`, `train-dl`, `export-dl`
 

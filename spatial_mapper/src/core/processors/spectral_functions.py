@@ -1,4 +1,5 @@
 
+import json
 import os
 import warnings
 import cv2
@@ -296,6 +297,22 @@ def compute_freq_map(self, freq_range: str, pos_x: np.ndarray, pos_y: np.ndarray
     return [map_pixmap(arr, extent, kwargs.get('round_arena')) for arr in arrays]
     
 # =========================================================================== #
+
+def import_warning(electrophys_file, chunk_powers):
+    """Warning if the recording was imported (hfoGUI/core/importer.py) from one without content in some of its bands,
+    else ''. Those bands hold only what the filter let through, but their power looks like any other."""
+    try:
+        with open(os.path.splitext(str(electrophys_file))[0] + '_import.json', encoding='utf-8') as f:
+            limit = float(json.load(f)['max_frequency_hz'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ''                                             # not an imported recording
+    bands = [band for band, (low, high) in FREQ_RANGES.items() if high > limit and band in chunk_powers
+             and np.isfinite(np.asarray(chunk_powers[band], dtype=float)).any()]
+    if not bands:
+        return ''
+    return (f"Imported from a recording without content above {limit:g} Hz. "
+            f"Do not use the power shown for: {', '.join(bands)}.")
+
 
 def finite_band_percentages(powers):
     """Percent of the sum of finite band estimates, not broadband power.

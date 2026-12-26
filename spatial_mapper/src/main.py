@@ -70,6 +70,7 @@ from core.processors.spectral_functions import (
     FREQ_RANGES, speed_gate_requested, map_pixmap,
     speed_bins,
     finite_band_percentages,
+    import_warning,
     export_binned_analysis_to_csv as _export_binned_analysis_to_csv,
     visualize_binned_analysis,
     visualize_binned_analysis_by_chunk,
@@ -343,6 +344,7 @@ class BatchWorkerThread(QThread):
         self.processed_files = 0
         self.successful_files = []
         self.failed_files = []
+        self.warnings = []
         
         # Create signals wrapper for compatibility with initialize_fMap
         self.signals = BatchSignals()
@@ -464,6 +466,9 @@ class BatchWorkerThread(QThread):
                     # Export results to CSV
                     self._export_to_csv(result, electrophys_file)
                     self.successful_files.append(filename)
+                    warning = import_warning(electrophys_file, result[4])
+                    if warning:
+                        self.warnings.append(f"{filename}: {warning}")
                     md = getattr(self, 'arena_geometry', None) or {}
                     ppm_used = md.get('ppm', '') if isinstance(md, dict) else ''
                     ppm_note = (f" (PPM {float(ppm_used):g}, {md.get('ppm_source', '')})"
@@ -478,6 +483,7 @@ class BatchWorkerThread(QThread):
             results = {
                 'successful': self.successful_files,
                 'failed': self.failed_files,
+                'warnings': self.warnings,
                 'total': self.total_files
             }
             self.finished_signal.emit(results)
@@ -2188,6 +2194,14 @@ class frequencyPlotWindow(QWidget):
             if len(failed) > 3:
                 summary += f"  ... and {len(failed)-3} more"
         
+        warnings = results.get('warnings', [])
+        if warnings:
+            summary += f"\n⚠ Warnings: {len(warnings)}\n"
+            for text in warnings[:5]:
+                summary += f"  • {text}\n"
+            if len(warnings) > 5:
+                summary += f"  ... and {len(warnings)-5} more\n"
+        
         summary += f"\nFiles saved to:\n{getattr(self, 'batch_output_dir', None) or self.active_folder}"
         summary += f"\nPPM: {ppm_description(self.ppm)} (per-recording value in each *_arena_geometry.csv)"
         
@@ -2528,6 +2542,9 @@ class frequencyPlotWindow(QWidget):
         power the reason is shown above the bands.'''
         total_power = sum(band_powers.values())
         html = f"<b>{title}</b><br>" if total_power > 0 else f"{reason}<br>"
+        warning = import_warning(self.rendered['files'][1], self.chunk_powers_data) if self.rendered else ''
+        if warning:
+            html += f"<span style='color:#B00020'>{warning}</span><br>"
         html += "<span style='color:#666'>Click a band to show its map:</span><table cellspacing='0' cellpadding='2'>"
         for band in self._availableBands():
             low, high = FREQ_RANGES[band]

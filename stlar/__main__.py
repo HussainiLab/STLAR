@@ -5,6 +5,9 @@ from pathlib import Path
 
 EPILOG = """
 Examples:
+  # Recordings of other systems: Intan, Neuropixels (SpikeGLX), Open Ephys, NWB
+  python -m stlar import my_intan_session -o imported --channels A-000,A-004 --position tracking.csv
+
   # HFO Detection
   python -m stlar hilbert-batch -f data/recording.egf
   python -m stlar consensus-batch -f data/recording.egf --voting-strategy majority
@@ -65,6 +68,10 @@ def main_cli():
     # Spatial mapping command (delegate to batch_ssm)
     ssm_parser = subparsers.add_parser('batch-ssm', help='Batch spatial spectral mapper', add_help=False)
     
+    # Recordings of other systems -> Axona sessions (delegate to hfoGUI.cli)
+    import_parser = subparsers.add_parser('import', help='Import Intan, Neuropixels (SpikeGLX), Open Ephys or NWB '
+                                          'recordings', add_help=False)
+    
     # Parse only the command, let submodules handle their own args
     args, remaining = parser.parse_known_args()
     
@@ -85,7 +92,8 @@ def main_cli():
         return result.returncode
     
     # HFO detection commands
-    if args.command in ['hilbert-batch', 'ste-batch', 'mni-batch', 'consensus-batch', 'dl-batch', 'prepare-dl', 'train-dl', 'export-dl', 'metrics-batch', 'filter-scores']:
+    if args.command in ['hilbert-batch', 'ste-batch', 'mni-batch', 'consensus-batch', 'dl-batch', 'prepare-dl', 'train-dl', 'export-dl', 'metrics-batch', 'filter-scores',
+                        'import']:
         from hfoGUI.cli import build_parser, cli_exit_status
         hfo_parser_full = build_parser(prog=prog)
         hfo_args = hfo_parser_full.parse_args([args.command] + remaining)

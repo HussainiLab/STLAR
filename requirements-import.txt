@@ -1,0 +1,6 @@
+# Optional: importing Neuropixels (SpikeGLX), Open Ephys and NWB recordings, and Intan .rhs files or sessions saved with
+# one file per channel / per signal type. Classic Intan .rhd files need none of these.
+# Install after requirements.txt:  pip install -r requirements-import.txt
+spikeinterface==0.106.2
+neo==0.14.6
+h5py==3.16.0

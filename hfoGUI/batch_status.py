@@ -24,7 +24,7 @@ EXIT_CODE_MEANINGS = {
     EXIT_USAGE: 'command-line usage error (argparse)',
     EXIT_PARTIAL: 'completed with failures or skipped recordings; outputs of the processed files were kept',
     EXIT_NOTHING_PROCESSED: 'nothing processed: no matching recordings found, or all failed or were skipped',
-    EXIT_MISSING_DEPENDENCY: 'missing optional dependency (PyTorch; onnxruntime for .onnx models; onnx/onnxscript for export-dl --onnx)',
+    EXIT_MISSING_DEPENDENCY: 'missing optional dependency (PyTorch; onnxruntime for .onnx models; onnx/onnxscript for export-dl --onnx; the import packages)',
 }
 
 ERRORS_CSV = 'batch_errors.csv'

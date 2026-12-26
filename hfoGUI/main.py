@@ -13,6 +13,8 @@ from core.GraphSettings import GraphSettingsWindows
 from core.Score import ScoreWindow, _warn_busy
 from core.TFplots import TFPlotWindow
 from core.ChooseFile import ChooseFile, new_File
+from core.ImportWindow import ImportWindow
+from core.importer import import_info
 
 from core.version import version
 
@@ -101,7 +103,7 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
         # ------------- grid layout ------------------------
 
         self.main_window_parameters = [
-            'Import Set', 'Set Filename:', '', '', '', '', '',
+            'Import Set', 'Set Filename:', '', '', '', '', 'Import Other Format',
         ]
 
         self.main_window_fields = {}
@@ -130,7 +132,11 @@ class Window(QtWidgets.QWidget):  # defines the window class (main window)
                     filename_layout = QtWidgets.QHBoxLayout()
                     filename_layout.addWidget(self.main_window_fields[i, j])
                     filename_layout.addWidget(self.main_window_fields[i, j + 1])
-                    self.main_window_layout.addLayout(filename_layout, i, j, 1, 6)
+                    self.main_window_layout.addLayout(filename_layout, i, j, 1, 5)
+
+        self.import_other_btn = self.main_window_fields[self.main_window_field_positions['Import Other Format']]
+        self.import_other_btn.setToolTip('Convert an Intan, Neuropixels (SpikeGLX), Open Ephys or NWB recording to files '
+                                         'STLAR can open')
 
         # ------------------- setting the graph -----------------------
         self.GraphLoaded = False
@@ -955,6 +961,8 @@ def ImportSet(main_window, graph_options_window, score_window, tf_plots_window, 
             if ephys_ext is not None:
                 break
 
+        session_limit = (import_info(main_window.current_set_filename) or {}).get('max_frequency_hz', 500)
+
         def _auto_add_sources():
             """Add ephys and speed sources sequentially after event loop settles."""
             if ephys_ext is not None:
@@ -973,6 +981,13 @@ def ImportSet(main_window, graph_options_window, score_window, tf_plots_window, 
                             "⚠  EEG loaded (250 Hz sampling — max frequency 125 Hz). "
                             "HFO bands (ripple 80–250 Hz, fast ripple 250–500 Hz) require EGF (4800 Hz). "
                             "Use for LFP/theta/gamma inspection only.")
+                        main_window.source_info_label.setStyleSheet(
+                            "color: #B45309; font-size: 11px; background: #FEF3C7; "
+                            "padding: 3px; border-radius: 3px;")
+                    elif ephys_ext == '.egf' and session_limit < 500:
+                        main_window.source_info_label.setText(
+                            f"⚠  Imported recording without content above {session_limit:g} Hz. "
+                            "Events above that are not real: set the maximum frequency accordingly.")
                         main_window.source_info_label.setStyleSheet(
                             "color: #B45309; font-size: 11px; background: #FEF3C7; "
                             "padding: 3px; border-radius: 3px;")
@@ -1189,6 +1204,14 @@ def run():
     tf_plot_w = TFPlotWindow(main_w, setting_w)
 
     main_w.raise_()  # making the main window on top
+
+    def open_session(set_file):
+        main_w.main_window_fields[i_set_text, j_set_text + 1].setText(os.path.realpath(set_file))
+        raise_w(main_w, import_w)
+    import_w = ImportWindow(open_session)
+    main_w.import_window = import_w
+    main_w.import_other_btn.clicked.connect(lambda: raise_w(import_w, main_w))
+    import_w.back_btn.clicked.connect(lambda: raise_w(main_w, import_w))
 
     main_w.score_btn.clicked.connect(lambda: raise_w(score_w, main_w))
     main_w.graph_settings_btn.clicked.connect(lambda: raise_w(setting_w, main_w))
