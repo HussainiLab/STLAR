@@ -8,9 +8,12 @@ STLAR helps you explore local field potential (LFP) recordings from freely movin
 - **Map brain rhythms in space**, to see where in the arena each frequency band is strong
 - **Compare rest and movement**, using the animal's tracked speed
 - **Train a deep-learning model** on your own scored events (optional)
+- **Tell real ripples from broadband bursts**, such as muscle or spikes (experimental)
 - **Import recordings** made with Intan, Neuropixels (SpikeGLX), Open Ephys or stored as NWB
 
 You can do all of this by clicking through a graphical program. If you have many recordings, you can also run them in one go from the command line. No programming is needed for either.
+
+> **Which version is this?** This page describes version 1.2.0, which is still being tested. For published work, use the latest [release](https://github.com/HussainiLab/STLAR/releases) (1.1.0), which does not have the [new tools](#new-tools). The detectors and maps give the same results in both.
 
 **New here?** Follow [Installation](#installation), then [Your first recording](#gui-workflow). Unfamiliar words are explained in the [short glossary](#glossary).
 
@@ -22,6 +25,7 @@ You can do all of this by clicking through a graphical program. If you have many
 - [Mapping rhythms in space](#spatial-gui)
 - [Recordings from other systems](#other-systems)
 - [Working with many recordings](#cli-reference)
+- [New tools (experimental)](#new-tools)
 - [Deep learning (optional)](#complete-deep-learning-training-workflow)
 - [Before you trust the results](#before-you-trust-the-results)
 - [Troubleshooting](#troubleshooting)
@@ -208,6 +212,37 @@ To see every option of a command, add `--help`, for example `python -m stlar hil
 [Details](docs/CLI_ADVANCED.md#exit-codes-and-batch-error-reports)
 </details>
 
+<a id="new-tools"></a>
+## New tools (experimental)
+
+These are new in version 1.2.0 and run from the command line only. Look at the results by eye before you rely on them.
+
+| Command | What it does | Guide |
+|---|---|---|
+| `label-events` | Labels each detected event as ripple, fast ripple, both or broadband | [Event Labels](docs/EVENT_LABELS.md) |
+| `standout-batch` | Finds events that rise above their surroundings and leaves out broadband ones | [Stand-out Detector](docs/STANDOUT_DETECTOR.md) |
+| `events-batch` | Finds events with a trained network. One for CA1 ripples comes with STLAR | [Event Network](docs/EVENT_NETWORK.md) |
+| `scoring-page` | Makes a web page for scoring events blind, on a computer or phone | [Event Network](docs/EVENT_NETWORK.md) |
+| `train-events` | Trains the network on your scores and tests it on animals it has not seen | [Event Network](docs/EVENT_NETWORK.md) |
+| `study` | Runs all recordings of a study with one command and one settings file | [Study](docs/STUDY.md) |
+
+**Is it really a ripple?** Muscle, spikes and movement raise the power at many frequencies at once, and every detector can mistake them for ripples. To check the events you found in a recording:
+
+```bash
+python -m stlar consensus-batch -f recording.egf -o results --min-freq 100 --max-freq 160
+python -m stlar label-events -f recording.egf --events results/recording_CON.txt --band ripple --max-freq 160 -o labels
+```
+
+Open `labels/labelled_events.csv` to see the label of each event. You don't have to score anything first.
+
+**What to expect**
+
+- In CA1, `label-events` recognized 95 to 100% of the ripples that experts had marked in six mice. That does not show how often noise passes: compare your rates with matched noise.
+- The CA1 network agreed with the experts better than the four detectors at their default settings, but it was **not shown to be better than a simple size threshold that was tuned on scored events**. Set its threshold on some scored events of your own.
+- For fast ripples these tools are not proven yet. We found no public recordings in which an expert had marked them.
+
+`events-batch` and `train-events` need the [deep learning packages](#complete-deep-learning-training-workflow). If you use the CA1 network, please also cite [the recordings it was trained on](hfoGUI/pretrained/README.md).
+
 <a id="complete-deep-learning-training-workflow"></a>
 ## Deep learning (optional)
 
@@ -284,6 +319,10 @@ Still stuck? [Open an issue](https://github.com/HussainiLab/STLAR/issues) and te
 | Understand the MNI detector | [MNI Detector](docs/MNI_DETECTOR.md) |
 | Use brain-region presets and rest/movement filters | [Preset Gating Guide](docs/PRESET_GATING_GUIDE.md) |
 | See every command and option | [Advanced CLI Guide](docs/CLI_ADVANCED.md) |
+| Leave out muscle, spikes and loud background (experimental) | [Stand-out Detector](docs/STANDOUT_DETECTOR.md) |
+| Label events as ripple, fast ripple, both or broadband (experimental) | [Event Labels](docs/EVENT_LABELS.md) |
+| Score events on a phone, train the event network and see if it beats the other detectors (experimental) | [Event Network](docs/EVENT_NETWORK.md) |
+| Run a whole study with one command | [Study](docs/STUDY.md) |
 | Train models in more depth | [Advanced DL Training Guide](docs/DL_TRAINING_ADVANCED.md) and [Training Visualization](docs/TRAINING_VISUALIZATION.md) |
 | Know how the numbers are calculated | [Technical Reference](docs/TECHNICAL_REFERENCE.md) |
 | Know what the results do and don't mean | [Good to know before you interpret results](docs/LIMITATIONS.md) |
@@ -295,6 +334,7 @@ Still stuck? [Open an issue](https://github.com/HussainiLab/STLAR/issues) and te
 
 - **LFP** (local field potential): the slow electrical signal recorded from a group of neurons.
 - **HFO** (high-frequency oscillation): a brief burst of fast rhythm in the LFP. **Ripples** are roughly 80 to 250 Hz and **fast ripples** 250 to 500 Hz.
+- **Broadband event**: a burst that raises the power at many frequencies at once, unlike a ripple. Muscle, movement and many cells firing together can all cause it.
 - **EOI** (event of interest): something a detector found that may be an HFO. It becomes a **score** once you have reviewed and labelled it.
 - **PPM** (pixels per metre): how many camera pixels cover one metre of the arena. Speed and distance depend on it.
 - **Chunk**: one piece of a recording, for example 30 seconds, that gets its own spatial map.

@@ -2170,8 +2170,7 @@ class ScoreWindow(QtWidgets.QWidget):
                 seg = x[a:b]
                 nper = int(min(1024, max(64, len(seg))))
                 f, pxx = welch(seg, fs=Fs, nperseg=min(nper, len(seg)), noverlap=min(nper, len(seg)) // 2)
-                # mean power DENSITY per band: summing favoured the wider band (250-500 Hz is 4x the LEC 100-160 Hz band;
-                # on one LEC recording the sum labelled 126 of 151 100-160 Hz Hilbert events 'Fast Ripple', the mean 33)
+                # mean power DENSITY per band: summing favoured the wider band (250-500 Hz is 4x the LEC 100-160 Hz band)
                 rm, fm = (f >= rp[0]) & (f < rp[1]), (f >= fr[0]) & (f < fr[1])
                 p_r = float(np.nanmean(pxx[rm])) if rm.any() else 0.0; p_f = float(np.nanmean(pxx[fm])) if fm.any() else 0.0
                 m = max(p_r, p_f)

@@ -202,7 +202,7 @@ def find_eoi_file(electrophys_file):
         
     # 2. Check for HFOScores/{basename}/{basename}_HIL.txt (or similar)
     # Try standard HFO detection outputs
-    for tag in ['HIL', 'STE', 'MNI', 'DL', 'CON']:
+    for tag in ['HIL', 'STE', 'MNI', 'DL', 'CON', 'NET', 'SO']:
         score_path = os.path.join(parent_dir, 'HFOScores', base_name, f"{base_name}_{tag}.txt")
         if os.path.exists(score_path):
             return score_path
@@ -220,7 +220,7 @@ def resolve_eoi_file(electrophys_file, eoi_file_override=None):
         base_name, ext = os.path.splitext(os.path.basename(electrophys_file))
         if re.fullmatch(r'\.(?:egf|eeg)\d+', ext.lower()):       # hilbert-batch etc. name these <stem>_egf2_HIL.txt
             own = f"{base_name}_{ext[1:].lower()}"
-            for tag in ['HIL', 'STE', 'MNI', 'DL', 'CON']:
+            for tag in ['HIL', 'STE', 'MNI', 'DL', 'CON', 'NET', 'SO']:
                 for parts in ((), (own,), ("HFOScores", own)):
                     candidate = os.path.join(override, *parts, f"{own}_{tag}.txt")
                     if os.path.exists(candidate):
@@ -233,7 +233,7 @@ def resolve_eoi_file(electrophys_file, eoi_file_override=None):
             os.path.join(override, "HFOScores", base_name, f"{base_name}_EOI.csv"),
             os.path.join(override, "HFOScores", base_name, f"{base_name}.csv"),
         ]
-        for tag in ['HIL', 'STE', 'MNI', 'DL', 'CON']:
+        for tag in ['HIL', 'STE', 'MNI', 'DL', 'CON', 'NET', 'SO']:
             candidates.extend([
                 os.path.join(override, f"{base_name}_{tag}.txt"),
                 os.path.join(override, base_name, f"{base_name}_{tag}.txt"),
@@ -841,7 +841,7 @@ Examples:
     # Check if input is a directory or file
     if args.ppm is None:
         print("! --ppm not given: using pixels_per_metre from each .pos header. Check it - the header "
-              "value is wrong for some rigs/eras (e.g. 300 instead of 485 for the 2016-18 AD-LFP data).")
+              "value is wrong for some rigs/eras (e.g. 300 instead of 485).")
 
     if os.path.isdir(args.input_path):
         # Directory mode - process all recordings

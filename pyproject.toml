@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stlar"
-version = "1.1.0"
+version = "1.2.0.dev0"
 description = "STLAR - unified spatio-temporal LFP analysis GUI."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -90,6 +90,10 @@ stlar = "stlar.__main__:main"
 include = ["stlar*", "hfoGUI*", "spatial_mapper*"]
 exclude = ["*.tests", "*.tests.*", "spatial_mapper.examples*"]
 namespaces = true
+
+[tool.setuptools.package-data]
+"hfoGUI.studies" = ["*.json"]
+"hfoGUI.pretrained" = ["*.pt", "*.md"]
 
 [tool.black]
 line-length = 100

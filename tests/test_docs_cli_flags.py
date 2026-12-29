@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = ["hilbert-batch", "ste-batch", "mni-batch", "consensus-batch", "dl-batch", "prepare-dl",
-            "train-dl", "export-dl", "metrics-batch", "filter-scores", "batch-ssm", "import"]
+            "train-dl", "export-dl", "metrics-batch", "filter-scores", "batch-ssm", "import", "standout-batch", "label-events", "scoring-page", "train-events", "events-batch", "study"]
 
 
 def _hfogui_flags():

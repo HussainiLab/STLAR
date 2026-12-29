@@ -965,6 +965,92 @@ def build_parser(prog=None) -> argparse.ArgumentParser:
     export_dl.add_argument('--use-cwt', action='store_true', help='Model takes CWT scalograms (type 6); optional, the checkpoint records the type')
     export_dl.add_argument('-v', '--verbose', action='store_true', help='Verbose logging')
 
+    # --- Stand-out detector (experimental) ---
+    so = sub.add_parser('standout-batch', help='Detect events that stand out from their surroundings, without broadband '
+                                               'artifacts (experimental)',
+                        description='See docs/STANDOUT_DETECTOR.md.')
+    so.add_argument('-f', '--file', required=True, help='Path to .egf file or directory')
+    so.add_argument('-s', '--set-file', help='Optional .set file')
+    so.add_argument('-o', '--output', help='Output directory')
+    so.add_argument('--preset', required=True, choices=['lec-ripple', 'ca1-ripple', 'fast-ripple'],
+                    help='100-160, 100-250 or 250-500 Hz, each with its tested limits')
+    so.add_argument('--standout', type=float, help='Peak over the median around it (default: 3.7, 4.5 and 2.2)')
+    so.add_argument('--keep-broadband', action='store_true', help='Also save events that look like muscle, spikes or movement; '
+                                                                  'the column Broadband: marks them')
+    so.add_argument('--no-shape-check', action='store_true', help='Do not check the shape (artifacts are then counted as events)')
+    so.add_argument('--no-noise-check', action='store_true', help='Do not measure how many events noise alone would give')
+    so.add_argument('--skip-bits2uv', action='store_true', help='Skip bits-to-uV conversion')
+    so.add_argument('-v', '--verbose', action='store_true', help='Verbose logging')
+
+    # --- Labels for detected events (experimental) ---
+    lab = sub.add_parser('label-events', help='Label detected events as ripple, fast ripple, both or broadband (experimental)',
+                         description='Learns the labels from known events that it adds to quiet moments of the same recording; no '
+                                     'scoring is needed. See docs/EVENT_LABELS.md.')
+    lab.add_argument('-f', '--file', help='One recording (.egf)')
+    lab.add_argument('--events', help='Its events: a STLAR score file (.txt) or a CSV with start_ms and stop_ms')
+    lab.add_argument('--list', help='Many recordings: CSV with the columns recording and events (optional: animal, set_file)')
+    lab.add_argument('--band', choices=['ripple', 'fast_ripple'], required=True, help='Band in which the events were detected')
+    lab.add_argument('-o', '--output', required=True, help='Folder for the tables')
+    lab.add_argument('--seed', type=int, default=0, help='Random seed (default: %(default)d)')
+    lab.add_argument('--skip-bits2uv', action='store_true', help='Skip bits-to-uV conversion')
+    lab.add_argument('-v', '--verbose', action='store_true', help='Verbose logging')
+    lab.add_argument('--min-freq', type=float, help='Low edge of that band in Hz (default: 100 for ripples, 250 for fast ripples)')
+    lab.add_argument('--max-freq', type=float, help='High edge in Hz (default: 250 for ripples, e.g. 160 in LEC; 500 for fast '
+                                                    'ripples)')
+
+    # --- A whole study with fixed settings ---
+    study = sub.add_parser('study', help='Ripples and fast ripples in all recordings of a study, with settings kept in one file',
+                           description='See docs/STUDY.md.')
+    study.add_argument('--settings', required=True, help='Built-in settings (lec-paper) or a .json file')
+    study.add_argument('--list', required=True, help='CSV with the columns recording (or lfp_file) and animal; optional: group, '
+                                                     'set_file, pos_file')
+    study.add_argument('--root', help='Folder the paths in the list start from (default: the folder of the list)')
+    study.add_argument('-o', '--output', required=True, help='Folder for the results; a stopped run continues there')
+    study.add_argument('--jobs', type=int, default=1, help='Recordings analysed at the same time (about 1.5 GB of memory each; '
+                                                           'default: %(default)d)')
+
+    # --- Event network (experimental) ---
+    page = sub.add_parser('scoring-page', help='Make a blind scoring page (one HTML file) from recordings',
+                          description='Draws events of all sizes at random and writes a page to score them as Real, Not real or '
+                          'Unsure, on a computer or phone. See docs/EVENT_NETWORK.md.')
+    page.add_argument('--list', required=True, help='CSV with the columns recording and animal (optional: set_file)')
+    page.add_argument('--band', choices=['ripple', 'fast_ripple'], required=True, help='What to score')
+    page.add_argument('-o', '--output', required=True, help='Folder for scoring_page.html and scoring_key.csv')
+    page.add_argument('-n', '--events', type=int, default=150, help='Number of different events (default: %(default)d)')
+    page.add_argument('--repeats', type=int, default=15, help='Events shown twice, to measure consistency (default: %(default)d)')
+    page.add_argument('--noise', type=int, default=20, help='Noise bursts hidden among the events, to measure how often noise '
+                                                           'is called real (default: %(default)d)')
+    page.add_argument('--seed', type=int, default=0, help='Random seed (default: %(default)d)')
+    train_ev = sub.add_parser('train-events', help='Train the event network (experimental) and compare it with the other detectors',
+                              description='Trains on scored events and tests on animals left out of the training. '
+                              'See docs/EVENT_NETWORK.md.')
+    train_ev.add_argument('--list', help='Completely scored recordings: CSV with the columns recording, animal, events '
+                                         '(a score file); optional: set_file, start_s and stop_s of the scored stretch')
+    train_ev.add_argument('--scored', help='Judged events: scoring_key.csv of a scoring page')
+    train_ev.add_argument('--answers', help='answers.csv saved from the scoring page')
+    train_ev.add_argument('--band', choices=['ripple', 'fast_ripple'], required=True, help='Kind of event')
+    train_ev.add_argument('-o', '--output', required=True, help='Folder for the model and the comparison')
+    train_ev.add_argument('--pretrained', help='Start from this event network (it may be of the other band)')
+    train_ev.add_argument('--steps', type=int, help='Training steps (default: 6 per real event, 300 to 1200)')
+    train_ev.add_argument('--folds', type=int, default=5, help='Number of tests on left-out animals (default: %(default)d; '
+                                                               'at most the number of animals)')
+    train_ev.add_argument('--no-comparison', action='store_true', help='Do not run Hilbert, STE, MNI and consensus')
+    train_ev.add_argument('--seed', type=int, default=0, help='Random seed (default: %(default)d)')
+    events = sub.add_parser('events-batch', help='Detect events with an event network (experimental)')
+    events.add_argument('-f', '--file', required=True, help='Path to .egf file or directory')
+    events.add_argument('-s', '--set-file', help='Optional .set file')
+    events.add_argument('-o', '--output', help='Output directory')
+    events.add_argument('--model', required=True, help='event_network.pt made by train-events, or ca1-ripple (comes with STLAR)')
+    events.add_argument('--threshold', type=float, help='Probability threshold (default: the one stored in the model)')
+    for q in (page, train_ev, events):
+        q.add_argument('--skip-bits2uv', action='store_true', help='Skip bits-to-uV conversion')
+        q.add_argument('-v', '--verbose', action='store_true', help='Verbose logging')
+    for q in (page, train_ev):
+        q.add_argument('--min-freq', type=float, help='Band of the size measure and the other detectors, low edge in Hz '
+                                                      '(default: 100 for ripples, 250 for fast ripples)')
+        q.add_argument('--max-freq', type=float, help='High edge in Hz (default: 250 for ripples, e.g. 160 in LEC; 500 for '
+                                                      'fast ripples)')
+
     # --- HFO Metrics Parser ---
     metrics_parser = sub.add_parser('metrics-batch', help='Compute HFO metrics from scores files')
     metrics_parser.add_argument('-f', '--scores', required=True, help='Path to scores file or directory with scores files')
@@ -1423,7 +1509,7 @@ def _process_single_session(eoi_path, egf_path, output_dir, args, region_preset)
         pos_file_path = Path(args.pos_file).expanduser()
     else:
         # Look for .pos file in same directory as EGF, with same base name
-        egf_base = egf_path.stem  # e.g., "20160908-2-NO-3700" from "20160908-2-NO-3700.egf"
+        egf_base = egf_path.stem  # e.g., "recording-1" from "recording-1.egf"
         possible_pos = egf_path.parent / f"{egf_base}.pos"
         if possible_pos.exists():
             pos_file_path = possible_pos
@@ -1681,6 +1767,213 @@ def run_prepare_dl(args: argparse.Namespace):
 def _get_region_presets():
     """Get region presets (shared with the GUI: core.detection_defaults)."""
     return region_presets()
+
+
+def _process_standout_file(data_path: Path, set_path: Optional[Path], args: argparse.Namespace):
+    from .core.Standout import standout_detect_events
+    x, fs = _load_and_scale_data(data_path, set_path, args)
+    ev, t, info = standout_detect_events(x, fs, args.preset, args.standout, not args.no_shape_check, not args.no_noise_check)
+    print('  {}: {} bursts stand out, {} of them broadband{}'.format(
+        data_path.name, info['n_standing_out'], info['n_broadband'],
+        '' if args.no_noise_check else '; {:.1f} per min, {:.1f} per min in noise'.format(
+            info['standing_out_per_min'], info['noise_per_min'])))
+    if info['mains_hum_hz']:
+        print('  Warning: {} Hz mains hum reaches into this band. It hides events (they do not stand out from it); remove it '
+              'first.'.format(info['mains_hum_hz']), file=sys.stderr)
+    if len(ev) and info['n_broadband'] > .5 * len(ev):
+        print('  Warning: most bursts are broadband, as muscle, spikes or movement would be. Look at them before using the '
+              'rest.', file=sys.stderr)
+    k = np.ones(len(ev), bool) if args.keep_broadband else ~t['broadband']
+    extra = {'Duration(ms):': ev[k, 1] - ev[k, 0], 'Stand-out:': t['stand_out'][k], 'Peak Z:': t['peak_z'][k],
+             'Broadness:': t['broadness'][k], 'Broadband:': t['broadband'][k]}
+    return _save_results(ev[k], dict(info, kept_broadband=args.keep_broadband), data_path, set_path, args, method_tag='SO',
+                         merge=False, extra_columns=extra)
+
+
+def _event_band_hz(args):
+    from .dl_training.event_signal import BANDS
+    lo, hi = BANDS[args.band]['detector_hz']
+    lo, hi = args.min_freq or lo, args.max_freq or hi
+    if not 0 < lo < hi:
+        raise UsageError('{}: --min-freq must be below --max-freq'.format(args.command))
+    return lo, hi
+
+
+def _load_listed(recording, set_file, args):
+    path = Path(recording)
+    if not path.is_file():
+        raise FileNotFoundError('Recording not found: {}'.format(path))
+    set_path = Path(set_file) if isinstance(set_file, str) and set_file.strip() else path.with_suffix('.set')
+    if not set_path.exists() and not args.skip_bits2uv:
+        raise FileNotFoundError('Set file not found: {} (pass --skip-bits2uv to continue without scaling)'.format(set_path))
+    args.max_freq = _event_band_hz(args)[1]
+    return _load_and_scale_data(path, set_path, args)
+
+
+def _new_folder_files(output, names):
+    out = Path(output).expanduser()
+    for n in names:
+        if (out / n).exists():
+            raise FileExistsError('Output already exists: {}'.format(out / n))
+    out.mkdir(parents=True, exist_ok=True)
+    return [out / n for n in names]
+
+
+def run_scoring_page(args: argparse.Namespace):
+    from .dl_training.event_training import _table
+    from .dl_training.scoring_page import candidates, noise_like, write_page, SIZE_RANGES
+    band_hz = _event_band_hz(args)
+    if args.events < 1 or args.repeats < 0 or args.noise < 0:
+        raise UsageError('scoring-page: --events must be 1 or more, --repeats and --noise 0 or more')
+    df = _table(args.list, ['recording', 'animal'], 'Recording list')
+    page_path, key_path = _new_folder_files(args.output, ['scoring_page.html', 'scoring_key.csv'])
+    rng, pool, fake = np.random.default_rng(args.seed), [], []
+    per_range = max(2, int(np.ceil(2.0 * args.events / len(df) / (len(SIZE_RANGES) - 1))))
+    for _, r in df.iterrows():
+        x, fs = _load_listed(r['recording'], r.get('set_file'), args)
+        if band_hz[1] >= fs / 2:
+            raise InputError('{}: {:g} Hz is too low a sampling rate for this band'.format(r['recording'], fs))
+        new = candidates(x, fs, band_hz, args.band, per_range, rng)
+        print('  {}: {} candidates'.format(Path(r['recording']).name, len(new)))
+        pool += [dict(c, recording=str(Path(r['recording']).resolve()), animal=r['animal']) for c in new]
+        if args.noise:
+            per = max(1, int(np.ceil(2.0 * args.noise / len(df))))
+            fake += [dict(c, recording=str(Path(r['recording']).resolve()), animal=r['animal'], noise=1)
+                     for c in candidates(noise_like(x, fs, band_hz, rng), fs, band_hz, args.band, per, rng)]
+    fake = [fake[i] for i in rng.permutation(len(fake))[:args.noise]]
+    key = write_page(pool, args.events, args.repeats, args.band, band_hz, page_path, key_path, args.seed, fake)
+    print('  {} traces to score ({} shown twice, {} from noise) -> {}'.format(
+        len(key), int((key['repeat_of'] != '').sum()), int(key['noise'].sum()), page_path))
+    print('  Keep {} closed until the scoring is done: it shows which animal each event is from.'.format(key_path))
+    return EXIT_OK
+
+
+def run_label_events(args: argparse.Namespace):
+    from .core.EventLabels import KINDS, LABELS, label_events
+    from .dl_training.event_training import _table, read_events
+    if bool(args.list) == bool(args.file) or bool(args.file) != bool(args.events):
+        raise UsageError('label-events: give either --file with --events, or --list')
+    band_hz = _event_band_hz(args)
+    if args.list:
+        df = _table(args.list, ['recording', 'events'], 'Recording list')
+        df['events'] = [str(p if Path(p).is_absolute() else Path(args.list).parent / p) for p in df['events'].astype(str)]
+    else:
+        df = pd.DataFrame({'recording': [args.file], 'events': [args.events]})
+    table_path, summary_path, settings_path = _new_folder_files(
+        args.output, ['labelled_events.csv', 'label_summary.csv', 'label_settings.json'])
+    tables, rows, used, failed = [], [], [], 0
+    for _, r in df.iterrows():
+        name = Path(r['recording']).name
+        try:
+            events = read_events(r['events'])
+            if not len(events):
+                raise InputError('no events in {}'.format(r['events']))
+            x, fs = _load_listed(r['recording'], r.get('set_file'), args)
+            t, info = label_events(x, fs, events * 1000, band_hz, seed=args.seed)
+        except (ValueError, OSError) as exc:
+            failed += 1
+            print('  {}: not labelled ({})'.format(name, exc), file=sys.stderr)
+            continue
+        who = {'recording': str(r['recording']), **({'animal': r['animal']} if 'animal' in r else {})}
+        tables.append(pd.DataFrame({**who, 'start_ms': events[:, 0] * 1000, 'stop_ms': events[:, 1] * 1000, **t}))
+        right = np.mean([info['known_events'][k][LABELS[v]] for k, v in KINDS.items()])
+        rows.append({**who, 'events': info['n_events'], **{k.replace(' ', '_'): v for k, v in info['labels'].items()},
+                     'not_judged': info['n_not_judged'], 'known_events_right': round(float(right), 3)})
+        used.append({**who, **info})
+        print('  {}: {} events; {}; known events labelled right: {:.0%}'.format(
+            name, info['n_events'], ', '.join('{} {}'.format(v, k) for k, v in info['labels'].items()), right))
+        if right < .7:
+            print('  Warning: events of this size are hard to tell apart in this recording; do not rely on single labels.',
+                  file=sys.stderr)
+    if not tables:
+        raise InputError('no recording could be labelled')
+    pd.concat(tables).to_csv(table_path, index=False)
+    pd.DataFrame(rows).to_csv(summary_path, index=False)
+    settings_path.write_text(json.dumps({'stlar_version': version, 'recordings': used}, indent=1), encoding='utf-8')
+    print('  Labels -> {}'.format(table_path))
+    return EXIT_PARTIAL if failed else EXIT_OK
+
+
+def run_train_events(args: argparse.Namespace):
+    from .dl_training import event_training as et
+    if bool(args.list) == bool(args.scored):
+        raise UsageError('train-events: give either --list (completely scored recordings) or --scored with --answers')
+    if args.answers and not args.scored:
+        raise UsageError('train-events: --answers goes with --scored')
+    if args.folds < 2 or (args.steps is not None and args.steps < 1):
+        raise UsageError('train-events: --folds must be 2 or more and --steps 1 or more')
+    band_hz = _event_band_hz(args)
+    try:
+        from .dl_training.event_net import load_model, save_model
+    except ImportError as exc:
+        raise _missing_dl_dependency('train-events', exc) from None
+    model_path, table_path, animal_path, text_path = _new_folder_files(
+        args.output, ['event_network.pt', 'comparison.csv', 'comparison_by_animal.csv', 'comparison.txt'])
+    start = load_model(args.pretrained)[0].state_dict() if args.pretrained else None
+    note, records = None, []
+    if args.list:
+        df = et._table(args.list, ['recording', 'animal', 'events'], 'Recording list')
+        for _, r in df.iterrows():
+            events = Path(str(r['events']))
+            events = events if events.is_absolute() else Path(args.list).parent / events
+            x, fs = _load_listed(r['recording'], r.get('set_file'), args)
+            records.append(et.complete_record(r['animal'], Path(r['recording']).name, x, fs, et.read_events(events), args.band,
+                                              band_hz, r.get('start_s'), r.get('stop_s')))
+    else:
+        df, note = et.read_candidates(args.scored, args.answers)
+        for rec, rows in df.groupby('recording', sort=False):
+            if rows['animal'].nunique() > 1:
+                raise InputError('{} is listed for more than one animal'.format(rec))
+            x, fs = _load_listed(rec, None, args)
+            records.append(et.candidate_record(rows['animal'].iloc[0], Path(rec).name, x, fs, rows, args.band, band_hz))
+    print('  {} recording(s), {} animal(s)'.format(len(records), len({r['animal'] for r in records})))
+    net, threshold, res = et.train_and_compare(records, args.band, band_hz, steps=args.steps, folds=args.folds, seed=args.seed,
+                                               start=start, compare=not args.no_comparison)
+    text = et.report_text(res, args.band, threshold, note)
+    save_model(model_path, net, args.band, threshold,
+               {'stlar_version': version, 'n_real': int(res['n_real']), 'n_not_real': res['n_not_real'], 'steps': int(res['steps']),
+                'animals': [str(a) for a in res['animals']], 'pretrained': str(args.pretrained or ''), 'seed': int(args.seed),
+                'tested_on_unseen_animals': bool(res['checked']), 'verdict': res['verdict']})
+    text_path.write_text(text, encoding='utf-8')
+    if res['table'] is not None:
+        res['table'].to_csv(table_path, index=False)
+        res['per_animal'].to_csv(animal_path, index=False)
+    print('\n' + text + '\n  Saved model -> {}'.format(model_path))
+    return EXIT_OK
+
+
+def _process_event_file(data_path: Path, set_path: Optional[Path], args: argparse.Namespace):
+    from .dl_training.event_net import detect_events
+    if args.verbose:
+        print('\nProcessing (event network): {}'.format(data_path))
+    x, fs = _load_and_scale_data(data_path, set_path, args)
+    events, top, used = detect_events(x, fs, args.model, args.threshold)
+    return _save_results(events, dict(used, model=str(Path(args.model).resolve())), data_path, set_path, args, method_tag='NET',
+                         merge=False, extra_columns={'Duration(ms):': events[:, 1] - events[:, 0], 'Max Prob:': top})
+
+
+def _trained_network(name):
+    """Path of a network that comes with STLAR (its name, e.g. ca1-ripple); a path is returned as it is."""
+    own = Path(__file__).resolve().parent / 'pretrained' / '{}.pt'.format(name)
+    return str(own) if own.parent == Path(__file__).resolve().parent / 'pretrained' and own.is_file() else name
+
+
+def run_events_batch(args: argparse.Namespace):
+    if args.threshold is not None and not 0 < args.threshold < 1:
+        raise UsageError('events-batch: --threshold must be between 0 and 1')
+    try:
+        from .dl_training.event_net import load_model
+    except ImportError as exc:
+        raise _missing_dl_dependency('events-batch', exc) from None
+    args.model = _trained_network(args.model)
+    _, m = load_model(args.model)
+    if m['info'].get('credit'):
+        print('  {}'.format(m['info']['credit']))
+    if not m['info'].get('tested_on_unseen_animals'):
+        print('  Warning: this network was never tested on an animal it had not seen.', file=sys.stderr)
+    elif not m['info'].get('verdict', '').startswith('BETTER'):
+        print('  Note, from its training: {}'.format(m['info']['verdict']), file=sys.stderr)
+    return _run_batch_job(args, _process_event_file)
 
 
 def _missing_dl_dependency(command, exc):
@@ -2237,7 +2530,7 @@ def run_metrics_batch(args: argparse.Namespace):
     report = BatchReport('metrics-batch')
     
     if not scores_files:
-        report.note = f"No scores files (*_HIL/_CON/_DL/_STE/_MNI.txt) found in {scores_path}"
+        report.note = f"No scores files (*_HIL/_CON/_DL/_STE/_MNI/_NET/_SO.txt) found in {scores_path}"
         report.finish(None)
         raise BatchExit(report.note, EXIT_NOTHING_PROCESSED)
     
@@ -2597,6 +2890,19 @@ def main(args=None):
         return run_train_dl(args) or EXIT_OK
     elif args.command == 'export-dl':
         return run_export_dl(args) or EXIT_OK
+    elif args.command == 'standout-batch':
+        return _run_batch_job(args, _process_standout_file)
+    elif args.command == 'study':
+        from .core.Study import run_study
+        return run_study(args)
+    elif args.command == 'label-events':
+        return run_label_events(args)
+    elif args.command == 'scoring-page':
+        return run_scoring_page(args)
+    elif args.command == 'train-events':
+        return run_train_events(args)
+    elif args.command == 'events-batch':
+        return run_events_batch(args)
     elif args.command == 'metrics-batch':
         return run_metrics_batch(args) or EXIT_OK
     elif args.command == 'import':

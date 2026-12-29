@@ -244,7 +244,7 @@ def initialize_fMap(self, files: list, ppm: int, chunk_size: int, window_type: s
     detected = detect_arena_shape(pos_x, pos_y)
     if arena in ("circle", "square"):
         # explicit choice: auto-detection flips around its R99 cutoff for the same box when coverage
-        # is sparse (12 of 426 AD-LFP open-field recordings), mixing 4x4 and polar outputs
+        # is sparse, mixing 4x4 and polar outputs
         # (the label must not contain another shape's name: callers test `"Circle" in arena_shape`)
         arena_shape = ("Circle" if arena == "circle" else "Square") + " (set by user)"
         print(f"  → Auto-detection would have said: {detected}")

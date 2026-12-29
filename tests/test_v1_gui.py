@@ -43,7 +43,7 @@ def test_one_version_number():
     import stlar
     from hfoGUI.core.version import version
     pyproject = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
-    assert version == stlar.version == M.version == pyproject['project']['version'] == '1.1.0'
+    assert version == stlar.version == M.version == pyproject['project']['version'] == '1.2.0.dev0'
     assert f'version: "{version}"' in (ROOT / 'CITATION.cff').read_text(encoding='utf-8')
 
 

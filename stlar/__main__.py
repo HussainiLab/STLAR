@@ -62,6 +62,16 @@ def main_cli():
     prepare_dl_parser = subparsers.add_parser('prepare-dl', help='Prepare EOIs for DL training', add_help=False)
     train_dl_parser = subparsers.add_parser('train-dl', help='Train DL model on prepared data', add_help=False)
     export_dl_parser = subparsers.add_parser('export-dl', help='Export trained DL model to .pt/.onnx', add_help=False)
+    standout_parser = subparsers.add_parser('standout-batch', help='Events that stand out, without broadband artifacts '
+                                            '(experimental)', add_help=False)
+    label_parser = subparsers.add_parser('label-events', help='Label events as ripple, fast ripple, both or broadband '
+                                         '(experimental)', add_help=False)
+    study_parser = subparsers.add_parser('study', help='Ripples and fast ripples in a whole study, with fixed settings',
+                                         add_help=False)
+    scoring_page_parser = subparsers.add_parser('scoring-page', help='Make a blind scoring page from recordings', add_help=False)
+    train_events_parser = subparsers.add_parser('train-events', help='Train the event network and compare it (experimental)',
+                                                add_help=False)
+    events_parser = subparsers.add_parser('events-batch', help='Event network detection (experimental)', add_help=False)
     metrics_parser = subparsers.add_parser('metrics-batch', help='Compute HFO metrics from scores files', add_help=False)
     filter_parser = subparsers.add_parser('filter-scores', help='Filter scores by duration', add_help=False)
     
@@ -93,7 +103,7 @@ def main_cli():
     
     # HFO detection commands
     if args.command in ['hilbert-batch', 'ste-batch', 'mni-batch', 'consensus-batch', 'dl-batch', 'prepare-dl', 'train-dl', 'export-dl', 'metrics-batch', 'filter-scores',
-                        'import']:
+                        'import', 'standout-batch', 'label-events', 'study', 'scoring-page', 'train-events', 'events-batch']:
         from hfoGUI.cli import build_parser, cli_exit_status
         hfo_parser_full = build_parser(prog=prog)
         hfo_args = hfo_parser_full.parse_args([args.command] + remaining)

@@ -10,6 +10,9 @@ This document contains advanced command usage, parameter details, and common wor
 - Recordings of other systems: `import` (see the [Import Guide](IMPORT_GUIDE.md))
 - Analysis: `metrics-batch`, `filter-scores`, `batch-ssm`
 - Deep Learning pipeline: `prepare-dl`, `train-dl`, `export-dl`
+- Stand-out detector (experimental): `standout-batch` (see [Stand-out Detector](STANDOUT_DETECTOR.md))
+- Labels for detected events (experimental): `label-events` (see [Event Labels](EVENT_LABELS.md))
+- Event network (experimental): `scoring-page`, `train-events`, `events-batch` (see [Event Network](EVENT_NETWORK.md))
 
 ## Exit Codes and Batch Error Reports
 

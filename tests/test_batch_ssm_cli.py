@@ -1,7 +1,7 @@
 """batch-ssm --arena override and --ppm default (2026-12).
 
-Arena auto-detection flips around its cutoff for the same box when coverage is sparse (12 of 426
-AD-LFP open-field recordings got 4x4 instead of polar bins); --arena makes the choice explicit.
+Arena auto-detection flips around its cutoff for the same box when coverage is sparse (some
+round arenas got 4x4 instead of polar bins); --arena makes the choice explicit.
 --ppm used to default to a fixed 600; it now falls back to the .pos header value, with a warning.
 """
 import os

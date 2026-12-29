@@ -40,8 +40,7 @@ MERGE_GAP_MS = 25.0
 
 # STE (windowed RMS) primary threshold: the value `ste-batch` and `consensus-batch` have always used, so every batch
 # output stays reproducible; the GUI STE window, the consensus dialog and region presets used 3.0 and 2.5 instead
-# (fixed 2026-12). On one 15-min LEC open-field recording (100-160 / 250-500 Hz), STE 5.0 gave 8.1 / 24.4
-# events/min, close to the laboratory Hilbert setting (~10 / ~23); STE 2.5-3.0 gave ~14 / ~60.
+# (fixed 2026-12). STE 5.0 gives event counts close to the Hilbert default; 2.5-3.0 gives many more.
 STE = {
     'threshold': 5.0,
     'window_size_s': 0.01,
@@ -74,8 +73,7 @@ MNI = {
 
 # STLAR's RMS-percentile detector: what `mni-batch`/GUI MNI/consensus ran under the name "MNI" before 2026-12
 # (one global percentile of 20-ms RMS + the PEAK_VALIDATION check; it never used its "baseline window" setting).
-# Kept as `--mni-method percentile` so earlier outputs stay reproducible. On one 15-min LEC open-field recording
-# (100-160 / 250-500 Hz) 95 gave 15.1 / 49.0 events/min (99: 14.3 / 26.1).
+# Kept as `--mni-method percentile` so earlier outputs stay reproducible.
 RMS_PERCENTILE = {
     'threshold_percentile': 95.0,
 }

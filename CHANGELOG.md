@@ -2,6 +2,18 @@
 
 What changed in STLAR, newest first. If you have results from an earlier version, check the entry **Results to redo** under 1.0 and the entries about wrong speeds, scales or defaults below it.
 
+## 1.2.0 (draft, not released)
+
+Results of all existing detectors and models are the same as in 1.1.0.
+
+- **New, experimental: the event network.** `train-events` trains a small network that marks each event itself instead of 100-ms windows, and keeps the size of the event. It is tested on animals left out of the training and compared with Hilbert, STE, MNI, consensus and a tuned size threshold; the report says plainly if it is not better. `events-batch` detects events with it (`_NET.txt`). See [Event Network](docs/EVENT_NETWORK.md).
+- **New, experimental: a trained network for CA1 ripples** (`events-batch --model ca1-ripple`), made from public recordings of the de la Prida laboratory (CC BY 4.0). See [its credits and limits](hfoGUI/pretrained/README.md).
+- **New, experimental: `standout-batch`** finds events that rise above their own surroundings and drops broadband ones, which muscle, spikes and movement produce. It prints how many events noise alone would give. See [Stand-out Detector](docs/STANDOUT_DETECTOR.md).
+- **New, experimental: `label-events`** labels the events of any detector as ripple, fast ripple, both or broadband. It learns this from known events that it adds to quiet moments of the same recording, so no scoring is needed. See [Event Labels](docs/EVENT_LABELS.md).
+- **New: `study`** runs ripples and fast ripples in all recordings of a study with one command, with every setting in one file. `--settings lec-paper` holds settings for the lateral entorhinal cortex. It saves checksums of the input files, so a run can be repeated and checked. See [Study](docs/STUDY.md).
+- **New: `scoring-page`** makes one HTML file to score events blind (Real / Unsure / Not real) on a computer or phone. Events are drawn by size only, so no detector chooses them. The part to judge is highlighted.
+- Detected and scored events are paired one to one in the comparison: one long detection over many events counts once.
+
 ## 1.1.0 (December 2026)
 
 Results on Axona recordings are the same as in 1.0.1.

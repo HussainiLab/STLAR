@@ -3,7 +3,7 @@
 User-defined arena geometry for the spatial mapper (batch-ssm --arena-size-cm, spatial GUI).
 
 Default (no size given): STLAR takes the arena centre and extent from the tracked trajectory
-(range midpoint, min/max) - unchanged, and how the LEC/AD-LFP results were produced.
+(range midpoint, min/max) - unchanged from earlier versions.
 
 With a size given, bins are fixed to the PHYSICAL arena:
   * size: width x height cm (square/rectangle -> 4x4 bins) or diameter cm (circle -> 2 equal-area

@@ -1,0 +1,40 @@
+{
+  "name": "lec-paper",
+  "about": "Settings for ripples and fast ripples in the lateral entorhinal cortex. Axona .egf, 4800 Hz, 16 bit.",
+  "signal": {
+    "sampling_hz": 4800,
+    "clip_limit": 32700,
+    "clip_margin_s": 0.25,
+    "min_clean_stretch_s": 0.5,
+    "min_clean_s": 20,
+    "crossfade_s": 0.05,
+    "mains_hz": 60,
+    "mains_harmonics": 8,
+    "mains_window_s": 5.0
+  },
+  "bands": {
+    "ripple": {
+      "hz": [100, 160],
+      "standout": {"near_s": 0.060, "far_s": 0.250, "standout": 3.7, "above_hz": [250, 500], "max_broadness": -0.4, "window_s": 0.1}
+    },
+    "fast_ripple": {
+      "hz": [250, 500],
+      "standout": {"near_s": 0.030, "far_s": 0.150, "standout": 2.2, "above_hz": [560, 800], "max_broadness": -1.55, "window_s": 0.05}
+    }
+  },
+  "hilbert": {
+    "epoch": 300.0,
+    "sd_num": 4.0,
+    "min_duration": 10.0,
+    "required_peak_number": 6,
+    "required_peak_sd": 3.0,
+    "boundary_fraction": 0.3
+  },
+  "speed": {
+    "pixels_per_metre": 485,
+    "rest_below_cm_s": 3.0,
+    "min_state_s_per_recording": 60,
+    "min_state_s_per_animal": 600
+  },
+  "seed": 0
+}

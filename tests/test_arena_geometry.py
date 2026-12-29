@@ -1,13 +1,13 @@
 """User-defined arena geometry for the spatial mapper (batch-ssm --arena-size-cm, spatial GUI).
 
 Without --arena-size-cm the arena centre and extent come from the tracked trajectory (min/max),
-which is the behaviour the LEC/AD-LFP results were produced with; that default must stay
+which is the behaviour of earlier versions; that default must stay
 bit-identical (golden file captured from the code before this feature, see `_capture_golden`).
 
 With --arena-size-cm the bins are fixed to the PHYSICAL arena: size in cm (via PPM), centre at the
 .pos tracking-window centre (header window_min/max_x/y) transformed into the analysis frame, so a
 trajectory that covers only part of the box no longer stretches the bins over the visited part.
-Axona stores coordinates relative to the tracking window (verified on 40 AD-LFP .pos files: raw
+Axona stores coordinates relative to the tracking window (verified on real .pos files: raw
 x/y never exceed the window width/height), so the window centre in data pixels is
 ((max_x - min_x) / 2, (max_y - min_y) / 2).
 """
@@ -33,7 +33,7 @@ FM = _import_spatial("initialize_fMap")
 SF = FM.compute_binned_freq_analysis.__globals__          # spectral_functions namespace
 
 FS_POS, PPM = 50, 485.0
-WINDOW = (197, 399, 214, 427)                              # LEC A10 tracking window (px)
+WINDOW = (197, 399, 214, 427)                              # tracking window (px)
 WIN_W, WIN_H = WINDOW[1] - WINDOW[0], WINDOW[3] - WINDOW[2]
 WIN_HDR = (b"window_min_x %d\r\nwindow_max_x %d\r\nwindow_min_y %d\r\nwindow_max_y %d\r\n" % WINDOW)
 

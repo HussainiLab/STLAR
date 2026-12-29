@@ -101,8 +101,8 @@ def getpos(pos_fpath, ppm=None, method="", flip_y=True):
     Read an Axona `.pos` file (pos_format t,x1,y1,x2,y2,numpix1,numpix2) and return positions.
 
     ppm: pixels per metre. The CALLER's value is used when given; the header's pixels_per_metre only
-    when ppm is None. (The header value is wrong for some rigs/eras, e.g. 300 instead of 485 for the
-    2016-2018 AD-LFP recordings, so it must never silently override an explicit value.)
+    when ppm is None. (The header value is wrong for some rigs/eras, e.g. 300 instead of 485,
+    so it must never silently override an explicit value.)
     method='raw' returns pixel coordinates and timestamps in timebase units (frame counts).
 
     Returns:

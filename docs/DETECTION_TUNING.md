@@ -25,7 +25,7 @@ If you're detecting many low-amplitude or noisy events (e.g., <200 µV peak-to-p
 ### 2. **STE/RMS Detection** - Increase Energy Threshold
 
 **Current default:** `threshold = 5.0` (RMS SD; GUI, CLI and consensus alike)  
-**More sensitive options:** `4.0` or `3.0` (on one LEC recording, 3.0 roughly doubled the fast-ripple-band count)
+**More sensitive options:** `4.0` or `3.0` (3.0 can give many more events, above all in the fast-ripple band)
 
 - **Effect:** Requires higher RMS energy relative to baseline
 - **Trade-off:** Reduces sensitivity to low-energy oscillations
